@@ -1,0 +1,29 @@
+name: Build iOS IPA (Apple Silicon Optimized)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'engine/**'
+      - 'ios_app/**'
+      - 'build_ios.sh'
+
+jobs:
+  build-ios:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build unsigned arm64 iOS IPA (PLAMO3_TARGET_IPHONE + Accelerate)
+        run: |
+          chmod +x build_ios.sh
+          ./build_ios.sh
+
+      - name: Upload Plamo3Nano-ios-arm64.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: Plamo3Nano-ios-arm64-ipa
+          path: Plamo3Nano-ios-arm64.ipa

@@ -1,0 +1,46 @@
+name: Plamo3Nano
+options:
+  bundleIdPrefix: dev.plamo3nano
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+
+targets:
+  Plamo3Nano:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Plamo3Nano
+      - path: ../engine/plamo3_nano.cpp
+      - path: ../engine/plamo3_convert.cpp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.plamo3nano.ios
+        MARKETING_VERSION: "1.7"
+        CURRENT_PROJECT_VERSION: "8"
+        SWIFT_VERSION: "5.9"
+        SWIFT_OBJC_BRIDGING_HEADER: "Plamo3Nano/Plamo3Bridge.h"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/../engine"
+        OTHER_CPLUSPLUSFLAGS:
+          - "-O3"
+          - "-fno-math-errno"
+          - "-ffp-contract=fast"
+          - "-DPLAMO3_TARGET_DEVICE=3"
+          - "-DPLAMO3_USE_ACCELERATE=1"
+        GCC_OPTIMIZATION_LEVEL: "3"
+        LLVM_LTO: "YES"
+        ARCHS: "arm64"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_KEY_CFBundleDisplayName: "PLaMo 3 Nano"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UIFileSharingEnabled: "YES"
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: "YES"
+    dependencies:
+      - sdk: Accelerate.framework
+      - sdk: PDFKit.framework
+      - sdk: UniformTypeIdentifiers.framework

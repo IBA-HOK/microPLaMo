@@ -1,0 +1,15 @@
+# Build artifacts, binaries & signing keys
+*.apk
+*.ipa
+*.p3q
+*.keystore
+*.o
+*.so
+*.a
+*.class
+*.pyc
+__pycache__/
+build/
+build_ios/
+.gradle/
+ios_app/Plamo3Nano.xcodeproj/
