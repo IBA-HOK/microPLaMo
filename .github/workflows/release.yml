@@ -98,6 +98,7 @@ jobs:
       - name: Publish Unified GitHub Release (Android + iOS Variants)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="v1.8"
           TITLE="MicroPlamo v1.8"
@@ -120,5 +121,5 @@ jobs:
               dist/MicroPlamo-arm64-v8a-nothing2.apk \
               dist/MicroPlamo-arm64-v8a-generic.apk \
               dist/MicroPlamo-ios-arm64.ipa \
-              --title "$TITLE" --notes "$NOTES"
+              --target "${{ github.sha }}" --title "$TITLE" --notes "$NOTES"
           fi
