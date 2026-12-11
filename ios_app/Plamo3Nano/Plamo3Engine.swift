@@ -248,9 +248,10 @@ final class Plamo3Engine: ObservableObject {
                     defer { for p in cInputs { free(p) } }
 
                     let cap = 65536
-                    var rawBufs = (0..<bsz).map { _ in UnsafeMutablePointer<CChar>.allocate(capacity: cap) }
-                    defer { for b in rawBufs { b.deallocate() } }
-                    for b in rawBufs { b.initialize(repeating: 0, count: 1) }
+                    let allocBufs = (0..<bsz).map { _ in UnsafeMutablePointer<CChar>.allocate(capacity: cap) }
+                    defer { for b in allocBufs { b.deallocate() } }
+                    for b in allocBufs { b.initialize(repeating: 0, count: 1) }
+                    var rawBufs: [UnsafeMutablePointer<CChar>?] = allocBufs.map { Optional($0) }
                     var caps = Array(repeating: cap, count: bsz)
 
                     var st = Plamo3Stats()
@@ -278,7 +279,7 @@ final class Plamo3Engine: ObservableObject {
                             block += "\n\n"
                         }
                         hasAny = true
-                        let rawOut = String(cString: rawBufs[b])
+                        let rawOut = String(cString: allocBufs[b])
                         block += Plamo3Glossary.unmask(rawOut, masked: maskedArr[b])
                     }
                     let statStr = String(
