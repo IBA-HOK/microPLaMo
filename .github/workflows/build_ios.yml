@@ -3,14 +3,19 @@ name: Build iOS IPA (Apple Silicon Optimized)
 on:
   workflow_dispatch:
   push:
+    branches: [ main ]
     paths:
       - 'engine/**'
       - 'ios_app/**'
       - 'build_ios.sh'
+      - '.github/workflows/build_ios.yml'
+
+permissions:
+  contents: write
 
 jobs:
   build-ios:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -22,8 +27,21 @@ jobs:
           chmod +x build_ios.sh
           ./build_ios.sh
 
-      - name: Upload Plamo3Nano-ios-arm64.ipa
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Plamo3Nano-ios-arm64-ipa
           path: Plamo3Nano-ios-arm64.ipa
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.7-ios"
+          TITLE="PLaMo 3 Nano v1.7 (iOS arm64)"
+          NOTES="Apple Silicon optimized iOS build (PLAMO3_TARGET_IPHONE + Accelerate + Q4_0_R4 + 4-paragraph parallel PDF translation). Unsigned IPA for AltStore / Sideloadly / TrollStore."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Plamo3Nano-ios-arm64.ipa --clobber
+          else
+            gh release create "$TAG" Plamo3Nano-ios-arm64.ipa --title "$TITLE" --notes "$NOTES"
+          fi
