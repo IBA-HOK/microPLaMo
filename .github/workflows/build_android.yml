@@ -49,30 +49,30 @@ jobs:
         run: |
           chmod +x build.sh build_apk.sh
           ./build.sh --target-device=nothing2
-          cp Plamo3Nano-arm64-v8a.apk Plamo3Nano-arm64-v8a-nothing2.apk
+          cp MicroPlamo-arm64-v8a.apk MicroPlamo-arm64-v8a-nothing2.apk
 
       - name: Build Android APK (--target-device=android generic)
         run: |
           ./build.sh --target-device=android
-          cp Plamo3Nano-arm64-v8a.apk Plamo3Nano-arm64-v8a-generic.apk
+          cp MicroPlamo-arm64-v8a.apk MicroPlamo-arm64-v8a-generic.apk
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Plamo3Nano-android-arm64-apks
+          name: MicroPlamo-android-arm64-apks
           path: |
-            Plamo3Nano-arm64-v8a-nothing2.apk
-            Plamo3Nano-arm64-v8a-generic.apk
+            MicroPlamo-arm64-v8a-nothing2.apk
+            MicroPlamo-arm64-v8a-generic.apk
 
       - name: Publish to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.7-android"
-          TITLE="PLaMo 3 Nano v1.7 (Android arm64-v8a)"
+          TAG="v1.8-android"
+          TITLE="MicroPlamo v1.8 (Android arm64-v8a)"
           NOTES="Lossless optimized Android arm64-v8a APKs (Q4_0_R4, i8mm dynamic dispatch, P-core affinity, 4-paragraph parallel PDF translation). Includes Nothing Phone (2) tuned build and generic Android arm64 build."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Plamo3Nano-arm64-v8a-nothing2.apk Plamo3Nano-arm64-v8a-generic.apk --clobber
+            gh release upload "$TAG" MicroPlamo-arm64-v8a-nothing2.apk MicroPlamo-arm64-v8a-generic.apk --clobber
           else
-            gh release create "$TAG" Plamo3Nano-arm64-v8a-nothing2.apk Plamo3Nano-arm64-v8a-generic.apk --title "$TITLE" --notes "$NOTES"
+            gh release create "$TAG" MicroPlamo-arm64-v8a-nothing2.apk MicroPlamo-arm64-v8a-generic.apk --title "$TITLE" --notes "$NOTES"
           fi

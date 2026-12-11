@@ -55,5 +55,5 @@ if [ ! -f debug.keystore ]; then
     -dname "CN=PLaMo3Nano, O=LocalTest, C=JP" >/dev/null 2>&1
 fi
 "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias plamo3nano --out Plamo3Nano-arm64-v8a.apk "$WORK/aligned.apk"
-ls -lh Plamo3Nano-arm64-v8a.apk
+  --ks-key-alias plamo3nano --out MicroPlamo-arm64-v8a.apk "$WORK/aligned.apk"
+ls -lh MicroPlamo-arm64-v8a.apk

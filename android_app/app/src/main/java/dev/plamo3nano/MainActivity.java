@@ -633,7 +633,7 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
-            conn.setRequestProperty("User-Agent", "Plamo3Nano-Android/1.6");
+            conn.setRequestProperty("User-Agent", "MicroPlamo-Android/1.8");
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_MOVED_PERM ||
                 code == HttpURLConnection.HTTP_MOVED_TEMP ||

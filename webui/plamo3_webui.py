@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PLaMo 3 Nano - Zero-Dependency Mobile-First Local Web Test App
+MicroPlamo - Zero-Dependency Mobile-First Local Web Test App
 Runs directly on Nothing Phone (2) via Termux (http://127.0.0.1:8080) or on Linux desktop.
 Calls libplamo3_nano.so directly via ctypes (no Flask/FastAPI/Node needed).
 Supports PDF translation using OSS PDF parsers (pypdfium2 -> PyMuPDF/fitz -> pypdf).
@@ -22,7 +22,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>PLaMo 3 NANO // 0.8B</title>
+<title>MicroPlamo // 0.8B</title>
 <style>
   :root { --bg:#0b0b0d; --card:#141418; --border:#26262e; --accent:#d71921; --fg:#f2f2f7; --muted:#8e8e98; }
   * { box-sizing:border-box; }
@@ -43,7 +43,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <h1><span class="dot"></span>PLaMo 3 NANO // 0.8B</h1>
+  <h1><span class="dot"></span>MicroPlamo // 0.8B</h1>
   <div class="sub" id="info">Offline On-Device Engine (mmap + INT8 KV + SIMD + PDF)</div>
   <div class="row">
     <select id="dir">

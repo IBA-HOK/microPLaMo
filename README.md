@@ -1,4 +1,4 @@
-# PLaMo 3 Nano — Nothing Phone (2) 向け PLaMo 3 Translate 0.8B 極限軽量化パッケージ
+# MicroPlamo — Nothing Phone (2) 向け PLaMo 3 Translate 0.8B 極限軽量化パッケージ
 
 `pfnet/plamo-3-translate-0.8b` (890M params, BF16 = 1,698 MiB) を Nothing Phone (2)（Snapdragon 8+ Gen 1 / ARMv9 `dotprod` + `fp16`）向けに推論エンジンごと極限まで削ぎ落としたパッケージです。
 

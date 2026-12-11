@@ -1,4 +1,4 @@
-name: Plamo3Nano
+name: MicroPlamo
 options:
   bundleIdPrefix: dev.plamo3nano
   deploymentTarget:
@@ -6,7 +6,7 @@ options:
   xcodeVersion: "15.0"
 
 targets:
-  Plamo3Nano:
+  MicroPlamo:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
@@ -17,8 +17,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.plamo3nano.ios
-        MARKETING_VERSION: "1.7"
-        CURRENT_PROJECT_VERSION: "8"
+        MARKETING_VERSION: "1.8"
+        CURRENT_PROJECT_VERSION: "9"
         SWIFT_VERSION: "5.9"
         SWIFT_OBJC_BRIDGING_HEADER: "Plamo3Nano/Plamo3Bridge.h"
         CLANG_CXX_LANGUAGE_STANDARD: "c++17"
@@ -34,7 +34,7 @@ targets:
         LLVM_LTO: "YES"
         ARCHS: "arm64"
         GENERATE_INFOPLIST_FILE: "YES"
-        INFOPLIST_KEY_CFBundleDisplayName: "PLaMo 3 Nano"
+        INFOPLIST_KEY_CFBundleDisplayName: "MicroPlamo"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"

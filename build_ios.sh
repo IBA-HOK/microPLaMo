@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build iOS Plamo3Nano (.ipa) on macOS with Xcode 15+ and xcodegen.
+# Build iOS MicroPlamo (.ipa) on macOS with Xcode 15+ and xcodegen.
 # Usage:
 #   ./build_ios.sh                 # Unsigned .ipa (for AltStore / Sideloadly / TrollStore)
 #   ./build_ios.sh --team-id XXXX  # Signed .ipa with Apple Developer Team ID
@@ -33,23 +33,23 @@ BUILD_DIR="$(pwd)/build_ios"
 rm -rf "$BUILD_DIR"
 
 if [[ -n "$TEAM_ID" ]]; then
-  xcodebuild -project Plamo3Nano.xcodeproj -scheme Plamo3Nano \
+  xcodebuild -project MicroPlamo.xcodeproj -scheme MicroPlamo \
     -configuration Release -sdk iphoneos -arch arm64 \
     DEVELOPMENT_TEAM="$TEAM_ID" \
     -derivedDataPath "$BUILD_DIR" build
 else
-  xcodebuild -project Plamo3Nano.xcodeproj -scheme Plamo3Nano \
+  xcodebuild -project MicroPlamo.xcodeproj -scheme MicroPlamo \
     -configuration Release -sdk iphoneos -arch arm64 \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
     -derivedDataPath "$BUILD_DIR" build
 fi
 
-APP_PATH="$BUILD_DIR/Build/Products/Release-iphoneos/Plamo3Nano.app"
+APP_PATH="$BUILD_DIR/Build/Products/Release-iphoneos/MicroPlamo.app"
 rm -rf "$BUILD_DIR/Payload"
 mkdir -p "$BUILD_DIR/Payload"
 cp -R "$APP_PATH" "$BUILD_DIR/Payload/"
-(cd "$BUILD_DIR" && zip -qry "../Plamo3Nano-ios-arm64.ipa" Payload)
+(cd "$BUILD_DIR" && zip -qry "../MicroPlamo-ios-arm64.ipa" Payload)
 popd >/dev/null
 
-mv ios_app/Plamo3Nano-ios-arm64.ipa ./Plamo3Nano-ios-arm64.ipa
-ls -lh Plamo3Nano-ios-arm64.ipa
+mv ios_app/MicroPlamo-ios-arm64.ipa ./MicroPlamo-ios-arm64.ipa
+ls -lh MicroPlamo-ios-arm64.ipa

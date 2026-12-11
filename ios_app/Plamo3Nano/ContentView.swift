@@ -119,7 +119,7 @@ struct ContentView: View {
                 }
             }
             .padding()
-            .navigationTitle("PLaMo 3 Nano (iOS)")
+            .navigationTitle("MicroPlamo")
             .navigationBarTitleDisplayMode(.inline)
             .fileImporter(
                 isPresented: $showPdfPicker,

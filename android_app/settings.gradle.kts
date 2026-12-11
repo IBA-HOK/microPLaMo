@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Plamo3NanoApp"
+rootProject.name = "MicroPlamo"
 include(":app")
