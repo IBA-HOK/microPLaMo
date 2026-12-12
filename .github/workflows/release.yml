@@ -106,15 +106,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          TAG="v1.9"
-          TITLE="MicroPlamo v1.9"
+          TAG="v2.0"
+          TITLE="MicroPlamo v2.0"
           NOTES=$(cat << 'EOF'
-          MicroPlamo v1.9 — Lossless accelerated local translation for PLaMo 3 Translate 0.8B.
+          MicroPlamo v2.0 — Layout-Preserving Japanese PDF Translation (Figures/Charts/Tables Intact) + Lossless Accelerated Local Translation for PLaMo 3 Translate 0.8B.
+
+          ### What's New in v2.0
+          - **Layout-Preserving PDF Translation (Android / iOS / Ubuntu PC)**: Preserves original PDF figures, charts, photos, tables, and multi-column layout by masking only original text bounding boxes and overlaying auto-fitted Japanese text in place (with automatic fallback to A4 text PDF).
 
           ### Variants
-          - **Android (Nothing Phone 2)**: `MicroPlamo-arm64-v8a-nothing2.apk` (Snapdragon 8+ Gen 1 tuned, P-core affinity, i8mm dynamic dispatch, 4-paragraph parallel PDF translation)
-          - **Android (Generic arm64-v8a)**: `MicroPlamo-arm64-v8a-generic.apk` (Dynamic P-core detection + NEON fallback)
-          - **iOS (Apple Silicon arm64)**: `MicroPlamo-ios-arm64.ipa` (Unsigned IPA for AltStore / Sideloadly / TrollStore, Apple Silicon QoS + Accelerate + PDFKit 4-paragraph parallel PDF translation)
+          - **Android (Nothing Phone 2)**: `MicroPlamo-arm64-v8a-nothing2.apk` (Snapdragon 8+ Gen 1 tuned, P-core affinity, i8mm dynamic dispatch, layout-preserving PDF translation)
+          - **Android (Generic arm64-v8a)**: `MicroPlamo-arm64-v8a-generic.apk` (Dynamic P-core detection + NEON fallback, layout-preserving PDF translation)
+          - **iOS (Apple Silicon arm64)**: `MicroPlamo-ios-arm64.ipa` (Unsigned IPA for AltStore / Sideloadly / TrollStore, Apple Silicon QoS + Accelerate + PDFKit vector-preserving Japanese PDF translation)
           EOF
           )
           if gh release view "$TAG" >/dev/null 2>&1; then

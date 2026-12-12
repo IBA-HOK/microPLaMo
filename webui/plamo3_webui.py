@@ -63,7 +63,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </select>
     <select id="pdfMode" title="PDF翻訳の出力モード">
       <option value="text">PDFモード: テキスト表示</option>
-      <option value="pdf">PDFモード: 日本語PDF書き出し</option>
+      <option value="pdf">PDFモード: レイアウト保持・日本語PDF（図表そのまま）</option>
     </select>
   </div>
   <textarea id="src" placeholder="翻訳したい英語または日本語を入力（または下の PDF翻訳 ボタンから PDF を選択）..."></textarea>
@@ -362,6 +362,122 @@ def _wrap_cjk_lines(text: str, max_units: float = 82.0):
     return lines
 
 
+def extract_pdf_layout_blocks(pdf_bytes: bytes):
+    """
+    Extract text-only blocks with exact bounding boxes using PyMuPDF (fitz).
+    Returns (pages_blocks, parser_name) where pages_blocks[p] is a list of
+    (x0, y0, x1, y1, text). Images (block_type == 1) and vector graphics are untouched.
+    Returns (None, None) if PyMuPDF is not installed.
+    """
+    try:
+        import fitz
+    except ImportError:
+        return None, None
+
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    pages_blocks = []
+    try:
+        for page in doc:
+            raw_blocks = page.get_text("blocks", sort=True)
+            p_blocks = []
+            for b in raw_blocks:
+                # b = (x0, y0, x1, y1, text, block_no, block_type); block_type 0 == text
+                if len(b) < 7 or b[6] != 0:
+                    continue
+                x0, y0, x1, y1 = float(b[0]), float(b[1]), float(b[2]), float(b[3])
+                if (x1 - x0) < 4.0 or (y1 - y0) < 4.0:
+                    continue
+                txt = normalize_pdf_text(b[4] or "")
+                if not txt:
+                    continue
+                p_blocks.append((x0, y0, x1, y1, txt))
+            pages_blocks.append(p_blocks)
+    finally:
+        doc.close()
+    return pages_blocks, "PyMuPDF-Layout (MuPDF)"
+
+
+def generate_layout_preserving_pdf_bytes(pdf_bytes: bytes, pages_blocks, translated_blocks):
+    """
+    Preserve the original PDF layout, figures, charts, photos, tables, and vector graphics:
+    redact ONLY the original text block rectangles (keeping images and line art intact),
+    then insert auto-fitted translated Japanese text into each block's bounding box.
+    """
+    import fitz
+
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        img_none = getattr(fitz, "PDF_REDACT_IMAGE_NONE", 0)
+        line_none = getattr(fitz, "PDF_REDACT_LINE_ART_NONE", None)
+        for p_idx, page in enumerate(doc):
+            if p_idx >= len(pages_blocks) or p_idx >= len(translated_blocks):
+                continue
+            p_blocks = pages_blocks[p_idx]
+            p_trans = translated_blocks[p_idx]
+            nb = min(len(p_blocks), len(p_trans))
+            if nb == 0:
+                continue
+
+            # 1. Add white redaction annotations strictly over text blocks
+            for b_idx in range(nb):
+                jp = (p_trans[b_idx] or "").strip()
+                if not jp:
+                    continue
+                x0, y0, x1, y1, _ = p_blocks[b_idx]
+                rect = fitz.Rect(x0 - 0.5, y0 - 0.5, x1 + 0.5, y1 + 0.5)
+                page.add_redact_annot(rect, fill=(1, 1, 1))
+
+            # Apply redactions without touching embedded images or vector line art
+            try:
+                if line_none is not None:
+                    page.apply_redactions(images=img_none, graphics=line_none)
+                else:
+                    page.apply_redactions(images=img_none)
+            except TypeError:
+                page.apply_redactions(images=img_none)
+
+            # 2. Insert auto-fitted Japanese text inside each original text bounding box
+            page_h = page.rect.height
+            for b_idx in range(nb):
+                jp = (p_trans[b_idx] or "").strip()
+                if not jp:
+                    continue
+                x0, y0, x1, y1, _ = p_blocks[b_idx]
+                box_h = max(10.0, y1 - y0)
+                rect = fitz.Rect(x0, y0, max(x1, x0 + 24.0), max(y1, y0 + 10.0))
+                max_fs = min(13.0, max(6.5, box_h * 0.72))
+                placed = False
+                fs = max_fs
+                while fs >= 4.5:
+                    rc = page.insert_textbox(
+                        rect,
+                        jp,
+                        fontsize=fs,
+                        fontname="japan",
+                        color=(0.08, 0.08, 0.10),
+                        align=fitz.TEXT_ALIGN_LEFT,
+                    )
+                    if rc >= 0:
+                        placed = True
+                        break
+                    fs -= 0.75
+                if not placed:
+                    expanded = fitz.Rect(rect.x0, rect.y0, rect.x1, min(page_h - 6.0, rect.y1 + 28.0))
+                    page.insert_textbox(
+                        expanded,
+                        jp,
+                        fontsize=4.5,
+                        fontname="japan",
+                        color=(0.08, 0.08, 0.10),
+                        align=fitz.TEXT_ALIGN_LEFT,
+                    )
+
+        data = doc.tobytes(deflate=True, garbage=3)
+        return data, "PyMuPDF-LayoutPreserving"
+    finally:
+        doc.close()
+
+
 def generate_translated_pdf_bytes(translated_pages):
     """
     Generate an A4 translated PDF containing Japanese/English text.
@@ -589,6 +705,68 @@ class Engine:
 
     def translate_pdf(self, pdf_bytes, src, tgt, form, glossary_entries=None, export_pdf=False):
         t0 = time.time()
+
+        # Layout-preserving PDF export mode via PyMuPDF (keeps figures/charts/tables intact)
+        if export_pdf:
+            pages_blocks, layout_parser = extract_pdf_layout_blocks(pdf_bytes)
+            if pages_blocks is not None:
+                block_meta = []
+                for p_idx, p_blocks in enumerate(pages_blocks):
+                    for b_idx, (_, _, _, _, txt) in enumerate(p_blocks):
+                        for ch in split_chunks(txt, 900):
+                            block_meta.append((p_idx, b_idx, ch))
+                if block_meta:
+                    block_bufs = [[[] for _ in p_blocks] for p_blocks in pages_blocks]
+                    total_items = len(block_meta)
+                    total_gen = 0
+                    total_dec_ms = 0.0
+                    idx = 0
+                    while idx < total_items:
+                        bsz = min(4, total_items - idx)
+                        batch_texts = [block_meta[idx + b][2] for b in range(bsz)]
+                        outs, st = self.translate_batch(batch_texts, src, tgt, form, glossary_entries=glossary_entries)
+                        if outs is None:
+                            return None, st
+                        for b in range(bsz):
+                            p_idx, b_idx, _ = block_meta[idx + b]
+                            block_bufs[p_idx][b_idx].append(outs[b])
+                        total_gen += st["gen_tokens"]
+                        total_dec_ms += st["decode_ms"]
+                        idx += bsz
+
+                    translated_blocks = [
+                        [" ".join(chunks) for chunks in p_buf] for p_buf in block_bufs
+                    ]
+                    per_page_texts = ["\n\n".join(t for t in p_tr if t) for p_tr in translated_blocks]
+                    display_blocks = []
+                    for p_idx, pt in enumerate(per_page_texts, start=1):
+                        if not pt:
+                            continue
+                        header = f"--- Page {p_idx} / {len(pages_blocks)} ---\n" if len(pages_blocks) > 1 else ""
+                        display_blocks.append(header + pt)
+
+                    try:
+                        pdf_out_bytes, writer_name = generate_layout_preserving_pdf_bytes(
+                            pdf_bytes, pages_blocks, translated_blocks
+                        )
+                    except Exception:
+                        pdf_out_bytes, writer_name = generate_translated_pdf_bytes(per_page_texts)
+
+                    elapsed = time.time() - t0
+                    avg_tps = (total_gen * 1000.0 / total_dec_ms) if total_dec_ms > 0 else 0.0
+                    return {
+                        "translation": "\n\n".join(display_blocks),
+                        "pdf_out_b64": base64.b64encode(pdf_out_bytes).decode("ascii"),
+                        "stats": {
+                            "pages": len(pages_blocks),
+                            "chunks": total_items,
+                            "elapsed_s": elapsed,
+                            "tok_per_sec": avg_tps,
+                            "parser": layout_parser,
+                            "writer": writer_name,
+                        },
+                    }, None
+
         pages, parser_name = extract_pdf_pages(pdf_bytes)
         meta = []
         for p_idx, page_text in enumerate(pages):

@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
     private volatile List<Plamo3Glossary.Entry> glossaryEntries = new ArrayList<>();
     private volatile boolean pdfExportMode = false;
     private volatile List<String> lastTranslatedPdfPages = null;
+    private volatile Uri lastPdfSourceUri = null;
+    private volatile List<Plamo3PdfExtractor.PdfPageLayout> lastPdfLayouts = null;
+    private volatile List<List<String>> lastTranslatedBlockPages = null;
     private File glossaryFile;
 
     private TextView tvStatus;
@@ -153,7 +156,7 @@ public class MainActivity extends Activity {
                     .setTitle("PDF翻訳モードを選択")
                     .setItems(new String[]{
                         "テキスト表示モード（画面表示・テキスト保存）",
-                        "翻訳済みPDF出力モード（日本語に書き換えたPDFを保存）"
+                        "レイアウト保持・日本語PDF出力モード（図表そのままPDFを保存）"
                     }, new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface dialog, int which) {
@@ -477,7 +480,154 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 long tStart = System.nanoTime();
+                lastPdfSourceUri = null;
+                lastPdfLayouts = null;
+                lastTranslatedBlockPages = null;
                 try {
+                    // In PDF export mode, try layout-preserving block extraction first (keeps figures/charts/tables intact)
+                    if (exportPdf) {
+                        Plamo3PdfExtractor.PdfLayoutResult layoutRes = null;
+                        try {
+                            layoutRes = Plamo3PdfExtractor.extractLayout(getContentResolver(), uri);
+                        } catch (Throwable ignored) {}
+
+                        if (layoutRes != null && layoutRes.pages != null && !layoutRes.pages.isEmpty()) {
+                            List<int[]> blockMeta = new ArrayList<>(); // {pageIdx, blockIdx}
+                            List<String> blockTexts = new ArrayList<>();
+                            for (int p = 0; p < layoutRes.pages.size(); ++p) {
+                                Plamo3PdfExtractor.PdfPageLayout pl = layoutRes.pages.get(p);
+                                for (int b = 0; b < pl.blocks.size(); ++b) {
+                                    List<String> subChunks = Plamo3PdfExtractor.splitIntoChunks(pl.blocks.get(b).text, PDF_CHUNK_CHARS);
+                                    for (String sc : subChunks) {
+                                        blockMeta.add(new int[]{p, b});
+                                        blockTexts.add(sc);
+                                    }
+                                }
+                            }
+
+                            if (!blockTexts.isEmpty()) {
+                                final int totalPages = layoutRes.pages.size();
+                                final int totalItems = blockTexts.size();
+                                final StringBuilder[][] blockBufs = new StringBuilder[totalPages][];
+                                final StringBuilder[] pageOutBufs = new StringBuilder[totalPages];
+                                for (int p = 0; p < totalPages; ++p) {
+                                    pageOutBufs[p] = new StringBuilder();
+                                    int nb = layoutRes.pages.get(p).blocks.size();
+                                    blockBufs[p] = new StringBuilder[nb];
+                                    for (int b = 0; b < nb; ++b) blockBufs[p][b] = new StringBuilder();
+                                }
+
+                                int lastPagePrinted = -1;
+                                int doneItems = 0;
+                                boolean hasAnyOutput = false;
+                                int idx = 0;
+
+                                while (idx < totalItems) {
+                                    if (abortFlag.get()) break;
+                                    int rem = totalItems - idx;
+                                    int bsz = Math.min(4, rem);
+                                    int pageStart = blockMeta.get(idx)[0] + 1;
+                                    int pct = (idx * 100) / totalItems;
+                                    updateProgress(pct, String.format(Locale.US,
+                                        "レイアウト保持PDF翻訳中(%d並列): Page %d/%d (ブロック %d-%d/%d) [%s]",
+                                        bsz, pageStart, totalPages, idx + 1, idx + bsz, totalItems, layoutRes.engineName));
+
+                                    Plamo3Glossary.MaskedText[] maskedArr = new Plamo3Glossary.MaskedText[bsz];
+                                    String[] batchInputs = new String[bsz];
+                                    for (int bi = 0; bi < bsz; ++bi) {
+                                        maskedArr[bi] = Plamo3Glossary.mask(blockTexts.get(idx + bi), dict);
+                                        batchInputs[bi] = maskedArr[bi].text;
+                                    }
+
+                                    String[] batchRes;
+                                    if (bsz >= 2) {
+                                        batchRes = Plamo3Native.nativeTranslateBatch(
+                                            modelHandle, batchInputs, src, tgt, form, 0);
+                                    } else {
+                                        final StringBuilder singleBuf = new StringBuilder();
+                                        String stat = Plamo3Native.nativeTranslate(
+                                            modelHandle, batchInputs[0], src, tgt, form, 0,
+                                            new Plamo3Native.TokenCallback() {
+                                                @Override
+                                                public boolean onToken(String piece) {
+                                                    singleBuf.append(piece);
+                                                    return abortFlag.get();
+                                                }
+                                            }
+                                        );
+                                        batchRes = new String[]{singleBuf.toString(), stat};
+                                    }
+
+                                    StringBuilder outBlock = new StringBuilder();
+                                    for (int bi = 0; bi < bsz; ++bi) {
+                                        int pIdx = blockMeta.get(idx + bi)[0];
+                                        int bIdx = blockMeta.get(idx + bi)[1];
+                                        int pageNum = pIdx + 1;
+                                        if (pageNum != lastPagePrinted) {
+                                            if (hasAnyOutput) outBlock.append("\n\n");
+                                            if (totalPages > 1) {
+                                                outBlock.append("--- Page ").append(pageNum).append(" / ").append(totalPages).append(" ---\n");
+                                            }
+                                            lastPagePrinted = pageNum;
+                                        } else if (hasAnyOutput) {
+                                            outBlock.append("\n\n");
+                                        }
+                                        hasAnyOutput = true;
+                                        String rawOut = (batchRes != null && bi < batchRes.length && batchRes[bi] != null) ? batchRes[bi] : "";
+                                        String unmasked = Plamo3Glossary.unmask(rawOut, maskedArr[bi]);
+                                        if (blockBufs[pIdx][bIdx].length() > 0) blockBufs[pIdx][bIdx].append(" ");
+                                        blockBufs[pIdx][bIdx].append(unmasked);
+                                        if (pageOutBufs[pIdx].length() > 0) pageOutBufs[pIdx].append("\n\n");
+                                        pageOutBufs[pIdx].append(unmasked);
+                                        outBlock.append(unmasked);
+                                    }
+                                    appendOutputChunk(outBlock.toString());
+                                    doneItems += bsz;
+                                    idx += bsz;
+
+                                    final String curStat = (batchRes != null && batchRes.length > bsz && batchRes[bsz] != null)
+                                        ? batchRes[bsz] : "";
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            tvStats.setText(curStat);
+                                        }
+                                    });
+                                }
+
+                                final List<String> compiledPages = new ArrayList<>(totalPages);
+                                final List<List<String>> compiledBlocks = new ArrayList<>(totalPages);
+                                for (int p = 0; p < totalPages; ++p) {
+                                    compiledPages.add(pageOutBufs[p].toString());
+                                    List<String> pageTr = new ArrayList<>(blockBufs[p].length);
+                                    for (int b = 0; b < blockBufs[p].length; ++b) {
+                                        pageTr.add(blockBufs[p][b].toString());
+                                    }
+                                    compiledBlocks.add(pageTr);
+                                }
+                                lastTranslatedPdfPages = compiledPages;
+                                lastPdfSourceUri = uri;
+                                lastPdfLayouts = layoutRes.pages;
+                                lastTranslatedBlockPages = compiledBlocks;
+
+                                final double sec = (System.nanoTime() - tStart) / 1e9;
+                                final String doneMsg = abortFlag.get()
+                                    ? String.format(Locale.US, "PDF翻訳を中断しました (%d/%d ブロック完了, %.1fs)", doneItems, totalItems, sec)
+                                    : String.format(Locale.US, "レイアウト保持PDF翻訳完了: %d ページ / %d ブロック (%.1fs) [%s]", totalPages, totalItems, sec, layoutRes.engineName);
+                                updateProgress(100, doneMsg);
+                                if (!abortFlag.get()) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            launchSavePdfPicker();
+                                        }
+                                    });
+                                }
+                                return;
+                            }
+                        }
+                    }
+
                     Plamo3PdfExtractor.PdfResult pdf = Plamo3PdfExtractor.extractPages(getContentResolver(), uri);
                     int totalPages = pdf.pages.size();
                     final StringBuilder[] pageOutBufs = new StringBuilder[totalPages];
@@ -640,17 +790,31 @@ public class MainActivity extends Activity {
 
     private void saveTranslatedPdfToUri(final Uri uri) {
         final List<String> pages = lastTranslatedPdfPages;
-        if (pages == null || pages.isEmpty()) return;
+        final Uri srcUri = lastPdfSourceUri;
+        final List<Plamo3PdfExtractor.PdfPageLayout> layouts = lastPdfLayouts;
+        final List<List<String>> blockPages = lastTranslatedBlockPages;
+        if ((pages == null || pages.isEmpty()) && (layouts == null || layouts.isEmpty())) return;
         executor.execute(new Runnable() {
             @Override
             public void run() {
                 try (OutputStream os = getContentResolver().openOutputStream(uri)) {
                     if (os == null) throw new IOException("Cannot open PDF output stream");
-                    Plamo3PdfExtractor.writeTranslatedPdf(pages, os);
+                    boolean usedLayout = false;
+                    if (srcUri != null && layouts != null && blockPages != null) {
+                        usedLayout = Plamo3PdfExtractor.writeLayoutPreservingPdf(
+                            getContentResolver(), srcUri, layouts, blockPages, os
+                        );
+                    }
+                    if (!usedLayout) {
+                        Plamo3PdfExtractor.writeTranslatedPdf(pages, os);
+                    }
+                    final String savedMsg = usedLayout
+                        ? "レイアウト保持・日本語PDFを保存しました"
+                        : "翻訳済みPDFを保存しました";
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            tvStatus.setText("翻訳済みPDFを保存しました");
+                            tvStatus.setText(savedMsg);
                         }
                     });
                 } catch (final Exception e) {

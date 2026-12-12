@@ -1,8 +1,12 @@
 package dev.plamo3nano;
 
 import android.content.ContentResolver;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.pdf.PdfDocument;
 import android.graphics.pdf.PdfRenderer;
 import android.graphics.pdf.PdfRendererPreV;
@@ -33,6 +37,182 @@ import java.util.zip.Inflater;
  *  3. Fallback (older SDK extensions): zero-dependency pure-Java FlateDecode + ToUnicode + BT/ET parser
  */
 public final class Plamo3PdfExtractor {
+
+    public static final class PdfTextBlock {
+        public final String text;
+        public final List<RectF> lineRects;
+        public final RectF unionRect;
+
+        public PdfTextBlock(String text, List<RectF> lineRects, RectF unionRect) {
+            this.text = text;
+            this.lineRects = lineRects;
+            this.unionRect = unionRect;
+        }
+    }
+
+    public static final class PdfPageLayout {
+        public final int widthPt;
+        public final int heightPt;
+        public final List<PdfTextBlock> blocks;
+
+        public PdfPageLayout(int widthPt, int heightPt, List<PdfTextBlock> blocks) {
+            this.widthPt = widthPt;
+            this.heightPt = heightPt;
+            this.blocks = blocks;
+        }
+    }
+
+    public static final class PdfLayoutResult {
+        public final List<PdfPageLayout> pages;
+        public final String engineName;
+
+        public PdfLayoutResult(List<PdfPageLayout> pages, String engineName) {
+            this.pages = pages;
+            this.engineName = engineName;
+        }
+    }
+
+    public static PdfLayoutResult extractLayout(ContentResolver cr, Uri uri) throws IOException {
+        if (Build.VERSION.SDK_INT >= 35) {
+            try (ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "r")) {
+                if (pfd != null) {
+                    return Api35Pdfium.extractLayout(pfd);
+                }
+            } catch (Throwable ignored) {}
+        } else if (Build.VERSION.SDK_INT >= 31 && hasPdfPreVExtension()) {
+            try (ParcelFileDescriptor pfd = cr.openFileDescriptor(uri, "r")) {
+                if (pfd != null) {
+                    return PreVPdfium.extractLayout(pfd);
+                }
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static List<PdfTextBlock> buildBlocksFromTextContents(List<PdfPageTextContent> contents) {
+        List<PdfTextBlock> blocks = new ArrayList<>();
+        if (contents == null) return blocks;
+        for (PdfPageTextContent tc : contents) {
+            String raw = tc.getText();
+            if (raw == null) continue;
+            String norm = normalizeExtractedText(raw);
+            if (norm.isEmpty()) continue;
+            List<RectF> bounds = tc.getBounds();
+            if (bounds == null || bounds.isEmpty()) continue;
+            RectF uni = new RectF(bounds.get(0));
+            List<RectF> copied = new ArrayList<>(bounds.size());
+            for (RectF r : bounds) {
+                if (r != null && r.width() > 0.5f && r.height() > 0.5f) {
+                    copied.add(new RectF(r));
+                    uni.union(r);
+                }
+            }
+            if (!copied.isEmpty() && uni.width() > 2f && uni.height() > 2f) {
+                blocks.add(new PdfTextBlock(norm, copied, uni));
+            }
+        }
+        return blocks;
+    }
+
+    /**
+     * Render original PDF pages (preserving all figures, charts, photos, tables) and overlay
+     * translated Japanese text directly inside each original text block's bounding box.
+     */
+    public static boolean writeLayoutPreservingPdf(
+        ContentResolver cr,
+        Uri srcPdfUri,
+        List<PdfPageLayout> layouts,
+        List<List<String>> translatedBlocks,
+        OutputStream out
+    ) throws IOException {
+        if (layouts == null || layouts.isEmpty()) return false;
+        try (ParcelFileDescriptor pfd = cr.openFileDescriptor(srcPdfUri, "r")) {
+            if (pfd == null) return false;
+            try (PdfRenderer renderer = new PdfRenderer(pfd)) {
+                int pageCount = Math.min(renderer.getPageCount(), layouts.size());
+                if (pageCount <= 0) return false;
+
+                PdfDocument outDoc = new PdfDocument();
+                Paint maskPaint = new Paint();
+                maskPaint.setColor(Color.WHITE);
+                maskPaint.setStyle(Paint.Style.FILL);
+
+                TextPaint textPaint = new TextPaint();
+                textPaint.setColor(Color.rgb(20, 20, 24));
+                textPaint.setAntiAlias(true);
+
+                try {
+                    for (int p = 0; p < pageCount; ++p) {
+                        PdfPageLayout pl = layouts.get(p);
+                        int wPt = Math.max(100, pl.widthPt);
+                        int hPt = Math.max(100, pl.heightPt);
+
+                        // Render original page at 2x scale (144 DPI) to keep figures/charts sharp
+                        final float scale = 2.0f;
+                        int bmpW = Math.min(2480, Math.round(wPt * scale));
+                        int bmpH = Math.min(3508, Math.round(hPt * scale));
+                        Bitmap bg = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888);
+                        bg.eraseColor(Color.WHITE);
+                        try (PdfRenderer.Page rPage = renderer.openPage(p)) {
+                            rPage.render(bg, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                        }
+
+                        PdfDocument.PageInfo pInfo = new PdfDocument.PageInfo.Builder(wPt, hPt, p + 1).create();
+                        PdfDocument.Page outPage = outDoc.startPage(pInfo);
+                        Canvas canvas = outPage.getCanvas();
+                        canvas.drawBitmap(bg, new Rect(0, 0, bmpW, bmpH), new RectF(0, 0, wPt, hPt), null);
+                        bg.recycle();
+
+                        List<String> trList = (p < translatedBlocks.size()) ? translatedBlocks.get(p) : null;
+                        if (trList != null) {
+                            int nb = Math.min(pl.blocks.size(), trList.size());
+                            for (int b = 0; b < nb; ++b) {
+                                PdfTextBlock blk = pl.blocks.get(b);
+                                String jp = trList.get(b);
+                                if (jp == null || jp.trim().isEmpty()) continue;
+
+                                // 1. Mask only original text line rects (leaving nearby figures untouched)
+                                for (RectF lr : blk.lineRects) {
+                                    canvas.drawRect(lr.left - 1.0f, lr.top - 0.8f, lr.right + 1.0f, lr.bottom + 0.8f, maskPaint);
+                                }
+
+                                // 2. Fit translated Japanese text inside block unionRect
+                                RectF box = blk.unionRect;
+                                int boxW = Math.max(24, Math.round(box.width() + 2f));
+                                float boxH = Math.max(10f, box.height() + 2f);
+                                float fontSize = Math.min(11.5f, Math.max(6.5f, boxH * 0.72f));
+                                StaticLayout sl = null;
+                                for (float fs = fontSize; fs >= 4.5f; fs -= 0.75f) {
+                                    textPaint.setTextSize(fs);
+                                    sl = StaticLayout.Builder
+                                        .obtain(jp, 0, jp.length(), textPaint, boxW)
+                                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                                        .setLineSpacing(0.8f, 1.05f)
+                                        .setIncludePad(false)
+                                        .build();
+                                    if (sl.getHeight() <= boxH + 1.5f) break;
+                                }
+                                if (sl != null) {
+                                    canvas.save();
+                                    canvas.clipRect(box.left - 1f, box.top - 1f, box.right + 2f, box.bottom + 2f);
+                                    canvas.translate(box.left, box.top);
+                                    sl.draw(canvas);
+                                    canvas.restore();
+                                }
+                            }
+                        }
+                        outDoc.finishPage(outPage);
+                    }
+                    outDoc.writeTo(out);
+                    return true;
+                } finally {
+                    outDoc.close();
+                }
+            }
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     public static final class PdfResult {
         public final List<String> pages;
@@ -101,6 +281,20 @@ public final class Plamo3PdfExtractor {
             }
             return new PdfResult(pages, "Android-PDFium (API 35+)");
         }
+
+        static PdfLayoutResult extractLayout(ParcelFileDescriptor pfd) throws IOException {
+            List<PdfPageLayout> pages = new ArrayList<>();
+            try (PdfRenderer renderer = new PdfRenderer(pfd)) {
+                int count = renderer.getPageCount();
+                for (int i = 0; i < count; ++i) {
+                    try (PdfRenderer.Page page = renderer.openPage(i)) {
+                        List<PdfTextBlock> blocks = buildBlocksFromTextContents(page.getTextContents());
+                        pages.add(new PdfPageLayout(page.getWidth(), page.getHeight(), blocks));
+                    }
+                }
+            }
+            return new PdfLayoutResult(pages, "Android-PDFium Layout (API 35+)");
+        }
     }
 
     private static final class PreVPdfium {
@@ -126,6 +320,20 @@ public final class Plamo3PdfExtractor {
                 }
             }
             return new PdfResult(pages, "Android-PDFium (Ext 13+)");
+        }
+
+        static PdfLayoutResult extractLayout(ParcelFileDescriptor pfd) throws IOException {
+            List<PdfPageLayout> pages = new ArrayList<>();
+            try (PdfRendererPreV renderer = new PdfRendererPreV(pfd)) {
+                int count = renderer.getPageCount();
+                for (int i = 0; i < count; ++i) {
+                    try (PdfRendererPreV.Page page = renderer.openPage(i)) {
+                        List<PdfTextBlock> blocks = buildBlocksFromTextContents(page.getTextContents());
+                        pages.add(new PdfPageLayout(page.getWidth(), page.getHeight(), blocks));
+                    }
+                }
+            }
+            return new PdfLayoutResult(pages, "Android-PDFium Layout (Ext 13+)");
         }
     }
 

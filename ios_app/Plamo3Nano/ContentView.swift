@@ -147,7 +147,7 @@ struct ContentView: View {
                     pdfExportMode = false
                     showPdfPicker = true
                 }
-                Button("翻訳済みPDF出力モード（PDFを書き出し）") {
+                Button("レイアウト保持・日本語PDF出力（図表そのまま）") {
                     pdfExportMode = true
                     showPdfPicker = true
                 }

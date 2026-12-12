@@ -80,17 +80,20 @@ chmod +x build.sh
 ./plamo3_nano -R old_q4.p3q plamo3-q4-r4.p3q
 ```
 
-#### ④ ブラウザ UI（WebUI）で使う場合
+#### ④ ブラウザ UI（WebUI）で使う場合（レイアウト保持 PDF 翻訳対応）
 ```bash
+# レイアウト保持（図表そのまま）日本語PDF書き出しを使う場合は PyMuPDF を導入（未導入時は自動でテキストPDFへフォールバック）
+pip install pymupdf
+
 g++ -std=c++17 -O3 -march=native -shared -fPIC -pthread engine/plamo3_nano.cpp -o libplamo3_nano.so -lm
 python3 webui/plamo3_webui.py --model plamo3-q4-full.p3q --threads 4
 # ブラウザで http://127.0.0.1:8080 を開く
 ```
 
-### 4. モバイル版 PDF 翻訳の 2 モード（Android / iOS）
-Android / iOS アプリの「PDF翻訳」ボタンから、用途に応じて 2 種類の出力モードを選択できます。
+### 4. PDF 翻訳の 2 モード（Android / iOS / Ubuntu PC 共通）
+「PDF翻訳」から、用途に応じて 2 種類の出力モードを選択できます。
 1. **テキスト表示モード**：従来通り翻訳結果を画面にストリーミング／並列表示し、`.txt` として保存できます。
-2. **翻訳済みPDF出力モード**：翻訳した日本語テキストをページごとに自動レイアウト（A4 折り返し・自動改ページ）して新しい PDF ファイル（`MicroPlamo_translated.pdf`）として書き出し・保存できます。
+2. **レイアウト保持・日本語PDF出力モード（図表そのまま）**：元 PDF の図・グラフ・写真・表・段組みレイアウトを維持したまま、元のテキスト領域だけを白抜きして翻訳済みの日本語テキストを自動サイズ調整で上書きし、`MicroPlamo_translated.pdf` として保存します（Android 12未満など座標取得に非対応の環境では自動で A4 テキストPDF書き出しへフォールバックします）。
 
 ## 実測ベンチマーク（2 vCPU 環境・`plamo3-nano` `-O3`）
 

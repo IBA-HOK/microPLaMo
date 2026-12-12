@@ -203,6 +203,47 @@ final class Plamo3Engine: ObservableObject {
         }
     }
 
+    private static func translateBatchRaw(
+        handle: OpaquePointer,
+        inputs: [String],
+        srcLang: String,
+        tgtLang: String,
+        form: String,
+        dict: [GlossaryEntry]
+    ) -> (outputs: [String], stats: Plamo3Stats) {
+        let bsz = inputs.count
+        let maskedArr = inputs.map { Plamo3Glossary.mask($0, entries: dict) }
+        let cInputs = maskedArr.map { strdup($0.text) }
+        defer { for p in cInputs { free(p) } }
+
+        let cap = 65536
+        let allocBufs = (0..<bsz).map { _ in UnsafeMutablePointer<CChar>.allocate(capacity: cap) }
+        defer { for b in allocBufs { b.deallocate() } }
+        for b in allocBufs { b.initialize(repeating: 0, count: 1) }
+        var rawBufs: [UnsafeMutablePointer<CChar>?] = allocBufs.map { Optional($0) }
+        var caps = Array(repeating: cap, count: bsz)
+
+        var st = Plamo3Stats()
+        let constInputs: [UnsafePointer<CChar>?] = cInputs.map { UnsafePointer($0) }
+        constInputs.withUnsafeBufferPointer { inBuf in
+            rawBufs.withUnsafeMutableBufferPointer { outBuf in
+                caps.withUnsafeBufferPointer { capBuf in
+                    _ = plamo3_translate_batch(
+                        handle, inBuf.baseAddress, Int32(bsz),
+                        srcLang, tgtLang, form, 0,
+                        outBuf.baseAddress, capBuf.baseAddress, &st
+                    )
+                }
+            }
+        }
+
+        let outs = (0..<bsz).map { b -> String in
+            let rawOut = String(cString: allocBufs[b])
+            return Plamo3Glossary.unmask(rawOut, masked: maskedArr[b])
+        }
+        return (outs, st)
+    }
+
     func translatePdf(url: URL, srcLang: String, tgtLang: String, form: String, exportPdf: Bool = false) {
         guard let handle = ctx else { return }
         abortFlag = false
@@ -216,6 +257,107 @@ final class Plamo3Engine: ObservableObject {
 
         worker.async { [weak self] in
             do {
+                let t0 = Date.timeIntervalSinceReferenceDate
+
+                // Layout-preserving PDF export mode: keep all original figures/charts/tables intact
+                if exportPdf,
+                   let layoutRes = try? Plamo3PdfExtractor.extractLayout(from: url) {
+                    var blockMeta: [(pageIdx: Int, blockIdx: Int, text: String)] = []
+                    for (pIdx, pl) in layoutRes.pages.enumerated() {
+                        for (bIdx, blk) in pl.blocks.enumerated() {
+                            blockMeta.append((pIdx, bIdx, blk.text))
+                        }
+                    }
+
+                    if !blockMeta.isEmpty {
+                        let totalPages = layoutRes.pages.count
+                        let totalBlocks = blockMeta.count
+                        var translatedBlocks: [[String]] = layoutRes.pages.map {
+                            Array(repeating: "", count: $0.blocks.count)
+                        }
+                        var pageBufs = Array(repeating: "", count: totalPages)
+                        var idx = 0
+                        var lastPage = -1
+                        var hasAny = false
+
+                        while idx < totalBlocks {
+                            if self?.abortFlag == true { break }
+                            let bsz = min(4, totalBlocks - idx)
+                            let curIdx = idx
+                            let curPage = blockMeta[idx].pageIdx + 1
+                            Task { @MainActor [weak self] in
+                                self?.progress = Double(curIdx) / Double(totalBlocks)
+                                self?.statusText = "レイアウト保持PDF翻訳中(\(bsz)並列): Page \(curPage)/\(totalPages) (ブロック \(curIdx + 1)-\(curIdx + bsz)/\(totalBlocks))"
+                            }
+
+                            let batchIn = (0..<bsz).map { blockMeta[idx + $0].text }
+                            let (outs, st) = Self.translateBatchRaw(
+                                handle: handle, inputs: batchIn,
+                                srcLang: srcLang, tgtLang: tgtLang, form: form, dict: dict
+                            )
+
+                            var disp = ""
+                            for b in 0..<bsz {
+                                let m = blockMeta[idx + b]
+                                let jp = outs[b]
+                                translatedBlocks[m.pageIdx][m.blockIdx] = jp
+                                if !pageBufs[m.pageIdx].isEmpty { pageBufs[m.pageIdx] += "\n\n" }
+                                pageBufs[m.pageIdx] += jp
+
+                                let pg = m.pageIdx + 1
+                                if pg != lastPage {
+                                    if hasAny { disp += "\n\n" }
+                                    if totalPages > 1 { disp += "--- Page \(pg) / \(totalPages) ---\n" }
+                                    lastPage = pg
+                                } else if hasAny {
+                                    disp += "\n\n"
+                                }
+                                hasAny = true
+                                disp += jp
+                            }
+
+                            let statStr = String(
+                                format: "layout-batch=%d | prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s)",
+                                bsz, st.prompt_tokens, st.prefill_ms, st.gen_tokens, st.decode_ms, st.tok_per_sec
+                            )
+                            let dispCopy = disp
+                            Task { @MainActor [weak self] in
+                                self?.outputText += dispCopy
+                                self?.statsText = statStr
+                            }
+                            idx += bsz
+                        }
+
+                        let sec = Date.timeIntervalSinceReferenceDate - t0
+                        let aborted = (self?.abortFlag == true)
+                        var pdfOutData: Data? = nil
+                        var usedLayout = false
+                        if !aborted {
+                            if let laid = Plamo3PdfExtractor.generateLayoutPreservingPdf(
+                                srcURL: url, layouts: layoutRes.pages, translatedBlocks: translatedBlocks
+                            ) {
+                                pdfOutData = laid
+                                usedLayout = true
+                            } else {
+                                pdfOutData = Plamo3PdfExtractor.generateTranslatedPdf(pages: pageBufs)
+                            }
+                        }
+
+                        let modeLabel = usedLayout ? "レイアウト保持PDF完了" : "PDF翻訳完了"
+                        Task { @MainActor [weak self] in
+                            self?.progress = 1.0
+                            self?.generatedPdfData = pdfOutData
+                            self?.statusText = String(format: "%@: %d ページ / %d ブロック (%.1fs)", modeLabel, totalPages, totalBlocks, sec)
+                            self?.isTranslating = false
+                            if pdfOutData != nil {
+                                self?.showPdfExporter = true
+                            }
+                        }
+                        return
+                    }
+                }
+
+                // Standard text-display mode (or fallback if layout extraction found no blocks)
                 let pdf = try Plamo3PdfExtractor.extractPages(from: url)
                 var meta: [(page: Int, text: String)] = []
                 for (pi, pageTxt) in pdf.pages.enumerated() {
@@ -236,7 +378,6 @@ final class Plamo3Engine: ObservableObject {
                 var pageBufs = Array(repeating: "", count: pdf.pages.count)
                 var lastPage = -1
                 var hasAny = false
-                let t0 = Date.timeIntervalSinceReferenceDate
 
                 while idx < total {
                     if self?.abortFlag == true { break }
@@ -248,30 +389,11 @@ final class Plamo3Engine: ObservableObject {
                         self?.statusText = "PDF並列翻訳中(\(bsz)並列): Page \(curPage)/\(pdf.pages.count) (\(curIdx + 1)-\(curIdx + bsz)/\(total))"
                     }
 
-                    let maskedArr = (0..<bsz).map { Plamo3Glossary.mask(meta[idx + $0].text, entries: dict) }
-                    let cInputs = maskedArr.map { strdup($0.text) }
-                    defer { for p in cInputs { free(p) } }
-
-                    let cap = 65536
-                    let allocBufs = (0..<bsz).map { _ in UnsafeMutablePointer<CChar>.allocate(capacity: cap) }
-                    defer { for b in allocBufs { b.deallocate() } }
-                    for b in allocBufs { b.initialize(repeating: 0, count: 1) }
-                    var rawBufs: [UnsafeMutablePointer<CChar>?] = allocBufs.map { Optional($0) }
-                    var caps = Array(repeating: cap, count: bsz)
-
-                    var st = Plamo3Stats()
-                    let constInputs: [UnsafePointer<CChar>?] = cInputs.map { UnsafePointer($0) }
-                    constInputs.withUnsafeBufferPointer { inBuf in
-                        rawBufs.withUnsafeMutableBufferPointer { outBuf in
-                            caps.withUnsafeBufferPointer { capBuf in
-                                _ = plamo3_translate_batch(
-                                    handle, inBuf.baseAddress, Int32(bsz),
-                                    srcLang, tgtLang, form, 0,
-                                    outBuf.baseAddress, capBuf.baseAddress, &st
-                                )
-                            }
-                        }
-                    }
+                    let batchIn = (0..<bsz).map { meta[idx + $0].text }
+                    let (outs, st) = Self.translateBatchRaw(
+                        handle: handle, inputs: batchIn,
+                        srcLang: srcLang, tgtLang: tgtLang, form: form, dict: dict
+                    )
 
                     var block = ""
                     for b in 0..<bsz {
@@ -284,8 +406,7 @@ final class Plamo3Engine: ObservableObject {
                             block += "\n\n"
                         }
                         hasAny = true
-                        let rawOut = String(cString: allocBufs[b])
-                        let unmasked = Plamo3Glossary.unmask(rawOut, masked: maskedArr[b])
+                        let unmasked = outs[b]
                         if !pageBufs[pg - 1].isEmpty { pageBufs[pg - 1] += "\n\n" }
                         pageBufs[pg - 1] += unmasked
                         block += unmasked
