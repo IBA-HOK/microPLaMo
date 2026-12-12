@@ -17,8 +17,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.plamo3nano.ios
-        MARKETING_VERSION: "1.8"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "1.9"
+        CURRENT_PROJECT_VERSION: "10"
         SWIFT_VERSION: "5.9"
         SWIFT_OBJC_BRIDGING_HEADER: "Plamo3Nano/Plamo3Bridge.h"
         CLANG_CXX_LANGUAGE_STANDARD: "c++17"

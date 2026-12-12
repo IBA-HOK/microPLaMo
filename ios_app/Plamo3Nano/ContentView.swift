@@ -1,6 +1,18 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct TranslatedPdfDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.pdf] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        self.data = configuration.file.regularFileContents ?? Data()
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
 struct ContentView: View {
     @StateObject private var engine = Plamo3Engine()
     @State private var inputText: String = ""
@@ -8,6 +20,8 @@ struct ContentView: View {
     @State private var tgtLang: String = "ja"
     @State private var formStyle: String = ""
     @State private var showPdfPicker: Bool = false
+    @State private var showPdfModeDialog: Bool = false
+    @State private var pdfExportMode: Bool = false
     @State private var showGlossary: Bool = false
     @State private var newSrcTerm: String = ""
     @State private var newTgtTerm: String = ""
@@ -28,7 +42,7 @@ struct ContentView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(engine.isBusy || engine.isTranslating)
 
-                    Button("PDF翻訳") { showPdfPicker = true }
+                    Button("PDF翻訳") { showPdfModeDialog = true }
                         .buttonStyle(.bordered)
                         .disabled(!engine.isLoaded || engine.isBusy || engine.isTranslating)
 
@@ -96,6 +110,13 @@ struct ContentView: View {
                     .buttonStyle(.bordered)
                     .disabled(engine.outputText.isEmpty)
 
+                    if engine.generatedPdfData != nil {
+                        Button("PDF保存") {
+                            engine.showPdfExporter = true
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
                     Spacer()
                 }
 
@@ -121,6 +142,17 @@ struct ContentView: View {
             .padding()
             .navigationTitle("MicroPlamo")
             .navigationBarTitleDisplayMode(.inline)
+            .confirmationDialog("PDF翻訳モードを選択", isPresented: $showPdfModeDialog, titleVisibility: .visible) {
+                Button("テキスト表示モード（画面表示）") {
+                    pdfExportMode = false
+                    showPdfPicker = true
+                }
+                Button("翻訳済みPDF出力モード（PDFを書き出し）") {
+                    pdfExportMode = true
+                    showPdfPicker = true
+                }
+                Button("キャンセル", role: .cancel) {}
+            }
             .fileImporter(
                 isPresented: $showPdfPicker,
                 allowedContentTypes: [.pdf],
@@ -128,7 +160,17 @@ struct ContentView: View {
             ) { result in
                 if case .success(let urls) = result, let url = urls.first {
                     let s = srcLang == "auto" ? "" : srcLang
-                    engine.translatePdf(url: url, srcLang: s, tgtLang: tgtLang, form: formStyle)
+                    engine.translatePdf(url: url, srcLang: s, tgtLang: tgtLang, form: formStyle, exportPdf: pdfExportMode)
+                }
+            }
+            .fileExporter(
+                isPresented: $engine.showPdfExporter,
+                document: TranslatedPdfDocument(data: engine.generatedPdfData ?? Data()),
+                contentType: .pdf,
+                defaultFilename: "MicroPlamo_translated.pdf"
+            ) { result in
+                if case .success = result {
+                    engine.statusText = "翻訳済みPDFを保存しました"
                 }
             }
             .sheet(isPresented: $showGlossary) {

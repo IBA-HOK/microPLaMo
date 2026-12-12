@@ -1,6 +1,9 @@
 package dev.plamo3nano;
 
 import android.content.ContentResolver;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.pdf.PdfDocument;
 import android.graphics.pdf.PdfRenderer;
 import android.graphics.pdf.PdfRendererPreV;
 import android.graphics.pdf.content.PdfPageTextContent;
@@ -8,10 +11,14 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.ext.SdkExtensions;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -232,6 +239,97 @@ public final class Plamo3PdfExtractor {
             if (Character.isWhitespace(s.charAt(i))) return i;
         }
         return limit;
+    }
+
+
+    /**
+     * Render translated per-page text into a clean, readable A4 PDF document
+     * using Android's built-in PdfDocument + StaticLayout (zero external dependencies).
+     */
+    public static void writeTranslatedPdf(List<String> translatedPages, OutputStream out) throws IOException {
+        final int pageW = 595; // A4 width in pt
+        final int pageH = 842; // A4 height in pt
+        final int marginX = 42;
+        final int marginTop = 48;
+        final int marginBottom = 42;
+        final int contentW = pageW - marginX * 2;
+        final float maxBodyH = pageH - marginTop - marginBottom;
+
+        TextPaint bodyPaint = new TextPaint();
+        bodyPaint.setColor(Color.rgb(24, 24, 28));
+        bodyPaint.setTextSize(10.5f);
+        bodyPaint.setAntiAlias(true);
+
+        TextPaint headerPaint = new TextPaint();
+        headerPaint.setColor(Color.rgb(110, 110, 120));
+        headerPaint.setTextSize(8.5f);
+        headerPaint.setAntiAlias(true);
+
+        PdfDocument doc = new PdfDocument();
+        int totalOrigPages = Math.max(1, translatedPages.size());
+        int pdfPageNum = 0;
+
+        try {
+            for (int origIdx = 0; origIdx < translatedPages.size(); ++origIdx) {
+                String text = translatedPages.get(origIdx);
+                if (text == null) text = "";
+                text = text.trim();
+                if (text.isEmpty()) text = "(空ページ)";
+
+                StaticLayout layout = StaticLayout.Builder
+                    .obtain(text, 0, text.length(), bodyPaint, contentW)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(4.0f, 1.15f)
+                    .setIncludePad(false)
+                    .build();
+
+                int lineCount = layout.getLineCount();
+                int startLine = 0;
+                int subIdx = 0;
+
+                while (startLine < lineCount || (startLine == 0 && lineCount == 0)) {
+                    pdfPageNum++;
+                    PdfDocument.PageInfo pageInfo = new PdfDocument.PageInfo.Builder(pageW, pageH, pdfPageNum).create();
+                    PdfDocument.Page page = doc.startPage(pageInfo);
+                    Canvas canvas = page.getCanvas();
+                    canvas.drawColor(Color.WHITE);
+
+                    String hdr = (totalOrigPages > 1)
+                        ? String.format(java.util.Locale.US, "MicroPlamo Translated PDF  |  Page %d / %d%s",
+                            origIdx + 1, totalOrigPages, (subIdx > 0 ? " (cont.)" : ""))
+                        : "MicroPlamo Translated PDF";
+                    canvas.drawText(hdr, marginX, 30f, headerPaint);
+
+                    int startTop = layout.getLineTop(startLine);
+                    int endLine = startLine;
+                    while (endLine < lineCount) {
+                        int lineBottom = layout.getLineBottom(endLine) - startTop;
+                        if (lineBottom > maxBodyH && endLine > startLine) {
+                            break;
+                        }
+                        endLine++;
+                    }
+                    if (endLine == startLine && startLine < lineCount) {
+                        endLine = startLine + 1;
+                    }
+
+                    canvas.save();
+                    canvas.translate(marginX, marginTop - startTop);
+                    canvas.clipRect(0, startTop, contentW,
+                        (endLine > 0 ? layout.getLineBottom(endLine - 1) : startTop + (int) maxBodyH));
+                    layout.draw(canvas);
+                    canvas.restore();
+
+                    doc.finishPage(page);
+                    if (endLine >= lineCount) break;
+                    startLine = endLine;
+                    subIdx++;
+                }
+            }
+            doc.writeTo(out);
+        } finally {
+            doc.close();
+        }
     }
 
     private static byte[] readAllBytes(ContentResolver cr, Uri uri) throws IOException {

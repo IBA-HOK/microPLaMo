@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_MODEL = 1001;
     private static final int REQ_PICK_PDF   = 1002;
     private static final int REQ_SAVE_TXT   = 1003;
+    private static final int REQ_SAVE_PDF   = 1004;
     private static final int PDF_CHUNK_CHARS = 900;
     private static final long STREAM_UI_INTERVAL_MS = 100L;
     private static final String HF_BASE =
@@ -52,6 +53,8 @@ public class MainActivity extends Activity {
     private volatile boolean autoFollowOutput = true;
 
     private volatile List<Plamo3Glossary.Entry> glossaryEntries = new ArrayList<>();
+    private volatile boolean pdfExportMode = false;
+    private volatile List<String> lastTranslatedPdfPages = null;
     private File glossaryFile;
 
     private TextView tvStatus;
@@ -146,10 +149,23 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (isTranslating.get()) return;
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("application/pdf");
-                startActivityForResult(intent, REQ_PICK_PDF);
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("PDF翻訳モードを選択")
+                    .setItems(new String[]{
+                        "テキスト表示モード（画面表示・テキスト保存）",
+                        "翻訳済みPDF出力モード（日本語に書き換えたPDFを保存）"
+                    }, new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            pdfExportMode = (which == 1);
+                            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType("application/pdf");
+                            startActivityForResult(intent, REQ_PICK_PDF);
+                        }
+                    })
+                    .setNegativeButton("キャンセル", null)
+                    .show();
             }
         });
 
@@ -168,11 +184,24 @@ public class MainActivity extends Activity {
                     tvStatus.setText("保存する翻訳結果がありません");
                     return;
                 }
-                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("text/plain");
-                intent.putExtra(Intent.EXTRA_TITLE, "plamo3_translation.txt");
-                startActivityForResult(intent, REQ_SAVE_TXT);
+                if (lastTranslatedPdfPages != null && !lastTranslatedPdfPages.isEmpty()) {
+                    new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("保存形式を選択")
+                        .setItems(new String[]{
+                            "テキストファイル (.txt)",
+                            "翻訳済みPDF (.pdf)"
+                        }, new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which == 0) launchSaveTxtPicker();
+                                else launchSavePdfPicker();
+                            }
+                        })
+                        .setNegativeButton("キャンセル", null)
+                        .show();
+                } else {
+                    launchSaveTxtPicker();
+                }
             }
         });
 
@@ -414,7 +443,23 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void startPdfTranslation(final Uri uri) {
+    private void launchSaveTxtPicker() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, "microplamo_translation.txt");
+        startActivityForResult(intent, REQ_SAVE_TXT);
+    }
+
+    private void launchSavePdfPicker() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/pdf");
+        intent.putExtra(Intent.EXTRA_TITLE, "MicroPlamo_translated.pdf");
+        startActivityForResult(intent, REQ_SAVE_PDF);
+    }
+
+    private void startPdfTranslation(final Uri uri, final boolean exportPdf) {
         final String[] params = getSelectedParams();
         final String src = params[0];
         final String tgt = params[1];
@@ -435,6 +480,8 @@ public class MainActivity extends Activity {
                 try {
                     Plamo3PdfExtractor.PdfResult pdf = Plamo3PdfExtractor.extractPages(getContentResolver(), uri);
                     int totalPages = pdf.pages.size();
+                    final StringBuilder[] pageOutBufs = new StringBuilder[totalPages];
+                    for (int p = 0; p < totalPages; ++p) pageOutBufs[p] = new StringBuilder();
                     List<int[]> chunkMeta = new ArrayList<>();
                     List<String> chunkTexts = new ArrayList<>();
 
@@ -493,7 +540,10 @@ public class MainActivity extends Activity {
                                 }
                                 hasAnyOutput = true;
                                 String rawOut = (batchRes != null && b < batchRes.length && batchRes[b] != null) ? batchRes[b] : "";
-                                outBlock.append(Plamo3Glossary.unmask(rawOut, maskedArr[b]));
+                                String unmasked = Plamo3Glossary.unmask(rawOut, maskedArr[b]);
+                                if (pageOutBufs[pageNum - 1].length() > 0) pageOutBufs[pageNum - 1].append("\n\n");
+                                pageOutBufs[pageNum - 1].append(unmasked);
+                                outBlock.append(unmasked);
                             }
                             appendOutputChunk(outBlock.toString());
                             doneChunks += bsz;
@@ -547,7 +597,10 @@ public class MainActivity extends Activity {
                                     }
                                 }
                             );
+                            final String singleText = pending.toString();
                             flushPendingWithGlossary(pending, masked, true);
+                            if (pageOutBufs[pageNum - 1].length() > 0) pageOutBufs[pageNum - 1].append("\n\n");
+                            pageOutBufs[pageNum - 1].append(Plamo3Glossary.unmask(singleText, masked));
                             doneChunks++;
                             idx++;
                             runOnUiThread(new Runnable() {
@@ -559,15 +612,54 @@ public class MainActivity extends Activity {
                         }
                     }
 
+                    final List<String> compiledPages = new ArrayList<>(totalPages);
+                    for (int p = 0; p < totalPages; ++p) compiledPages.add(pageOutBufs[p].toString());
+                    lastTranslatedPdfPages = compiledPages;
+
                     final double sec = (System.nanoTime() - tStart) / 1e9;
                     final String doneMsg = abortFlag.get()
                         ? String.format(Locale.US, "PDF翻訳を中断しました (%d/%d チャンク完了, %.1fs)", doneChunks, totalChunks, sec)
                         : String.format(Locale.US, "PDF翻訳完了: %d ページ / %d チャンク (%.1fs) [%s]", totalPages, totalChunks, sec, pdf.engineName);
                     updateProgress(100, doneMsg);
+                    if (exportPdf && !abortFlag.get()) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                launchSavePdfPicker();
+                            }
+                        });
+                    }
                 } catch (final Exception e) {
                     updateProgress(0, "PDF読み込み失敗: " + e.getMessage());
                 } finally {
                     setTranslatingState(false);
+                }
+            }
+        });
+    }
+
+    private void saveTranslatedPdfToUri(final Uri uri) {
+        final List<String> pages = lastTranslatedPdfPages;
+        if (pages == null || pages.isEmpty()) return;
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new IOException("Cannot open PDF output stream");
+                    Plamo3PdfExtractor.writeTranslatedPdf(pages, os);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            tvStatus.setText("翻訳済みPDFを保存しました");
+                        }
+                    });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            tvStatus.setText("PDF保存失敗: " + e.getMessage());
+                        }
+                    });
                 }
             }
         });
@@ -746,9 +838,11 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_PICK_MODEL) {
             copyAndLoadModel(data.getData());
         } else if (requestCode == REQ_PICK_PDF) {
-            startPdfTranslation(data.getData());
+            startPdfTranslation(data.getData(), pdfExportMode);
         } else if (requestCode == REQ_SAVE_TXT) {
             saveOutputToUri(data.getData());
+        } else if (requestCode == REQ_SAVE_PDF) {
+            saveTranslatedPdfToUri(data.getData());
         }
     }
 

@@ -45,6 +45,53 @@ python3 webui/plamo3_webui.py --model plamo3-q4-full.p3q --threads 4
 2. `Build > Build APK(s)` で `arm64-v8a` 専用の超軽量 APK を生成し、Nothing Phone (2) へインストール。
 3. `.p3q` ファイルをスマホに転送し、アプリ内の「`.p3q選択`」ボタンから読み込んで翻訳テスト。
 
+
+### 3. パソコン（Ubuntu / Linux）でのビルド・実行手順
+
+Ubuntu 22.04 / 24.04 などの Linux PC では、CPU に合わせて AVX-512 / AVX2 / NEON（非対応時はスカラーへ自動フォールバック）を有効化したネイティブバイナリを数秒でビルドして実行できます。
+
+#### ① 必要パッケージのインストール
+```bash
+sudo apt update
+sudo apt install -y g++ python3 python3-numpy curl git
+```
+
+#### ② エンジン（CLI）のビルドと単体実行
+```bash
+git clone https://github.com/IBA-HOK/microPLaMo.git
+cd microPLaMo
+
+# CPU最適化ビルド（x86_64 AVX2/AVX512 または ARM64 NEON、自動フォールバック内蔵）
+chmod +x build.sh
+./build.sh --target-device=desktop
+
+# 使用中の SIMD / スケジューラ / 推奨スレッド数を確認
+./plamo3_nano --show-profile
+
+# 単発翻訳（英語 -> 日本語・丁寧語）
+./plamo3_nano -m plamo3-q4-full.p3q -s en -t ja -f polite -j 4 -p "Nothing Phone (2) runs local LLMs very fast."
+
+# 4段落同時並列翻訳（Continuous Batching）
+./plamo3_nano -m plamo3-q4-full.p3q -s en -t ja -j 4 -B "First paragraph.|||Second paragraph.|||Third paragraph.|||Fourth paragraph."
+```
+
+#### ③ 既存の `.p3q` を最速レイアウト（`Q4_0_R4`）へ無劣化再配置する場合
+```bash
+./plamo3_nano -R old_q4.p3q plamo3-q4-r4.p3q
+```
+
+#### ④ ブラウザ UI（WebUI）で使う場合
+```bash
+g++ -std=c++17 -O3 -march=native -shared -fPIC -pthread engine/plamo3_nano.cpp -o libplamo3_nano.so -lm
+python3 webui/plamo3_webui.py --model plamo3-q4-full.p3q --threads 4
+# ブラウザで http://127.0.0.1:8080 を開く
+```
+
+### 4. モバイル版 PDF 翻訳の 2 モード（Android / iOS）
+Android / iOS アプリの「PDF翻訳」ボタンから、用途に応じて 2 種類の出力モードを選択できます。
+1. **テキスト表示モード**：従来通り翻訳結果を画面にストリーミング／並列表示し、`.txt` として保存できます。
+2. **翻訳済みPDF出力モード**：翻訳した日本語テキストをページごとに自動レイアウト（A4 折り返し・自動改ページ）して新しい PDF ファイル（`MicroPlamo_translated.pdf`）として書き出し・保存できます。
+
 ## 実測ベンチマーク（2 vCPU 環境・`plamo3-nano` `-O3`）
 
 | プリセット | ファイルサイズ | 語彙数 | 読み込み | 推論速度 | 日英/英日品質 |

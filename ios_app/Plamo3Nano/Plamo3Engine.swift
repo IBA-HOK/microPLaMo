@@ -36,6 +36,8 @@ final class Plamo3Engine: ObservableObject {
     @Published var isBusy: Bool = false
     @Published var progress: Double = 0.0
     @Published var glossary: [GlossaryEntry] = Plamo3Glossary.load()
+    @Published var generatedPdfData: Data? = nil
+    @Published var showPdfExporter: Bool = false
 
     private var ctx: OpaquePointer?
     private let worker = DispatchQueue(label: "dev.plamo3nano.inference", qos: .userInteractive)
@@ -201,11 +203,13 @@ final class Plamo3Engine: ObservableObject {
         }
     }
 
-    func translatePdf(url: URL, srcLang: String, tgtLang: String, form: String) {
+    func translatePdf(url: URL, srcLang: String, tgtLang: String, form: String, exportPdf: Bool = false) {
         guard let handle = ctx else { return }
         abortFlag = false
         isTranslating = true
         outputText = ""
+        generatedPdfData = nil
+        showPdfExporter = false
         progress = 0.0
         statusText = "PDF 解析中..."
         let dict = glossary
@@ -229,6 +233,7 @@ final class Plamo3Engine: ObservableObject {
 
                 let total = meta.count
                 var idx = 0
+                var pageBufs = Array(repeating: "", count: pdf.pages.count)
                 var lastPage = -1
                 var hasAny = false
                 let t0 = Date.timeIntervalSinceReferenceDate
@@ -280,7 +285,10 @@ final class Plamo3Engine: ObservableObject {
                         }
                         hasAny = true
                         let rawOut = String(cString: allocBufs[b])
-                        block += Plamo3Glossary.unmask(rawOut, masked: maskedArr[b])
+                        let unmasked = Plamo3Glossary.unmask(rawOut, masked: maskedArr[b])
+                        if !pageBufs[pg - 1].isEmpty { pageBufs[pg - 1] += "\n\n" }
+                        pageBufs[pg - 1] += unmasked
+                        block += unmasked
                     }
                     let statStr = String(
                         format: "batch=%d | prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s)",
@@ -295,10 +303,16 @@ final class Plamo3Engine: ObservableObject {
                 }
 
                 let sec = Date.timeIntervalSinceReferenceDate - t0
+                let aborted = (self?.abortFlag == true)
+                let pdfOutData = aborted ? nil : Plamo3PdfExtractor.generateTranslatedPdf(pages: pageBufs)
                 Task { @MainActor [weak self] in
                     self?.progress = 1.0
+                    self?.generatedPdfData = pdfOutData
                     self?.statusText = String(format: "PDF翻訳完了: %d ページ / %d チャンク (%.1fs)", pdf.pages.count, total, sec)
                     self?.isTranslating = false
+                    if exportPdf && pdfOutData != nil {
+                        self?.showPdfExporter = true
+                    }
                 }
             } catch {
                 Task { @MainActor [weak self] in

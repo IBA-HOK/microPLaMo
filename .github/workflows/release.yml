@@ -47,6 +47,12 @@ jobs:
             echo "ANDROID_KEYSTORE_BASE64 secret not set; build_apk.sh will generate an ephemeral debug.keystore."
           fi
 
+      - name: Auto-increment Android versionCode for seamless upgrades
+        run: |
+          NEW_VC=$((100 + ${{ github.run_number }}))
+          sed -i "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"${NEW_VC}\"/" android_app/app/src/main/AndroidManifest.xml
+          echo "Using versionCode=$NEW_VC"
+
       - name: Build Android APK (--target-device=nothing2)
         run: |
           chmod +x build.sh build_apk.sh
@@ -100,10 +106,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          TAG="v1.8"
-          TITLE="MicroPlamo v1.8"
+          TAG="v1.9"
+          TITLE="MicroPlamo v1.9"
           NOTES=$(cat << 'EOF'
-          MicroPlamo v1.8 — Lossless accelerated local translation for PLaMo 3 Translate 0.8B.
+          MicroPlamo v1.9 — Lossless accelerated local translation for PLaMo 3 Translate 0.8B.
 
           ### Variants
           - **Android (Nothing Phone 2)**: `MicroPlamo-arm64-v8a-nothing2.apk` (Snapdragon 8+ Gen 1 tuned, P-core affinity, i8mm dynamic dispatch, 4-paragraph parallel PDF translation)
