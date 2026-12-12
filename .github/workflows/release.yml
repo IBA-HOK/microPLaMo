@@ -41,8 +41,31 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > debug.keystore
-            echo "Restored persistent debug.keystore from GitHub Secrets."
+            python3 - << 'PYEOF'
+          import base64, os, re, subprocess
+          raw = os.environ.get("KEYSTORE_B64", "")
+          cleaned = re.sub(r"\s+", "", raw)
+          pad = (-len(cleaned)) % 4
+          if pad:
+              cleaned += "=" * pad
+          try:
+              data = base64.b64decode(cleaned)
+              with open("debug.keystore", "wb") as f:
+                  f.write(data)
+              chk = subprocess.run(
+                  ["keytool", "-list", "-keystore", "debug.keystore", "-storepass", "android"],
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+              )
+              if chk.returncode == 0:
+                  print("Restored persistent debug.keystore from GitHub Secrets.")
+              else:
+                  os.remove("debug.keystore")
+                  print("WARNING: ANDROID_KEYSTORE_BASE64 decoded but is not a valid JKS/PKCS12 keystore with storepass 'android'; falling back to ephemeral debug.keystore.")
+          except Exception as e:
+              if os.path.exists("debug.keystore"):
+                  os.remove("debug.keystore")
+              print(f"WARNING: ANDROID_KEYSTORE_BASE64 decode failed ({e}); falling back to ephemeral debug.keystore.")
+          PYEOF
           else
             echo "ANDROID_KEYSTORE_BASE64 secret not set; build_apk.sh will generate an ephemeral debug.keystore."
           fi
