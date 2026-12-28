@@ -430,13 +430,12 @@ static bool write_norm_tensor(FILE* sf, uint64_t data_base, const TensorMeta& tm
     return true;
 }
 
-static bool write_q4_tensor(FILE* sf, uint64_t data_base, const TensorMeta& tm, FILE* out_f, bool repack_r4 = false) {
+static bool write_q4_tensor(FILE* sf, uint64_t data_base, const TensorMeta& tm, FILE* out_f) {
     int rows = (int)tm.shape[0];
     int cols = (int)tm.shape[1];
-    int nb = cols / 32;
     size_t elem_sz = (tm.dtype == 2) ? 4 : 2;
     size_t in_rb = (size_t)cols * elem_sz;
-    size_t out_rb = (size_t)nb * 18;
+    size_t out_rb = (size_t)(cols / 32) * 18;
 
     // Align output once, then stream in 128-row chunks (< 2 MiB RAM)
     long pos = ftell(out_f);
@@ -446,10 +445,9 @@ static bool write_q4_tensor(FILE* sf, uint64_t data_base, const TensorMeta& tm, 
         fwrite(zeros, 1, pad, out_f);
     }
 
-    const int CHUNK = 128; // multiple of 4
+    const int CHUNK = 128;
     std::vector<uint8_t> raw_chunk(CHUNK * in_rb);
     std::vector<uint8_t> q_chunk(CHUNK * out_rb);
-    std::vector<uint8_t> r4_tile(repack_r4 ? (4 * out_rb) : 1);
     std::vector<float> row_f32(cols);
 
     fseeko(sf, (off_t)(data_base + tm.start), SEEK_SET);
@@ -460,26 +458,7 @@ static bool write_q4_tensor(FILE* sf, uint64_t data_base, const TensorMeta& tm, 
             read_row_f32(raw_chunk.data() + (size_t)i * in_rb, tm.dtype, row_f32.data(), cols);
             quantize_row_q4_0_mse(row_f32.data(), cols, q_chunk.data() + (size_t)i * out_rb);
         }
-        if (!repack_r4) {
-            fwrite(q_chunk.data(), out_rb, (size_t)n, out_f);
-        } else {
-            int i = 0;
-            for (; i + 3 < n; i += 4) {
-                const uint8_t* src4 = q_chunk.data() + (size_t)i * out_rb;
-                for (int b = 0; b < nb; ++b) {
-                    uint8_t* dst = r4_tile.data() + (size_t)b * 72;
-                    for (int k = 0; k < 4; ++k) {
-                        const uint8_t* sb = src4 + (size_t)k * out_rb + (size_t)b * 18;
-                        memcpy(dst + k * 2, sb, 2);
-                        memcpy(dst + 8 + k * 16, sb + 2, 16);
-                    }
-                }
-                fwrite(r4_tile.data(), 1, 4 * out_rb, out_f);
-            }
-            if (i < n) {
-                fwrite(q_chunk.data() + (size_t)i * out_rb, out_rb, (size_t)(n - i), out_f);
-            }
-        }
+        fwrite(q_chunk.data(), out_rb, (size_t)n, out_f);
     }
     return true;
 }
@@ -559,12 +538,12 @@ extern "C" int plamo3_convert_safetensors(
         if (!write_norm_tensor(sf, data_base, *pre_m, 1.0f, out_f) ||
             !write_norm_tensor(sf, data_base, *qn, 1.0f, out_f) ||
             !write_norm_tensor(sf, data_base, *kn, 1.0f, out_f) ||
-            !write_q4_tensor(sf, data_base, *qkv, out_f, true) ||
-            !write_q4_tensor(sf, data_base, *oproj, out_f, true) ||
+            !write_q4_tensor(sf, data_base, *qkv, out_f) ||
+            !write_q4_tensor(sf, data_base, *oproj, out_f) ||
             !write_norm_tensor(sf, data_base, *post_m, 0.2f, out_f) ||
             !write_norm_tensor(sf, data_base, *pre_mlp, 1.0f, out_f) ||
-            !write_q4_tensor(sf, data_base, *gu, out_f, true) ||
-            !write_q4_tensor(sf, data_base, *down, out_f, true) ||
+            !write_q4_tensor(sf, data_base, *gu, out_f) ||
+            !write_q4_tensor(sf, data_base, *down, out_f) ||
             !write_norm_tensor(sf, data_base, *pmlp, 1.0f / powf(5.0f, 1.5f), out_f)) {
             fclose(sf); fclose(out_f); remove(tmp_path.c_str()); return -8;
         }
@@ -575,7 +554,7 @@ extern "C" int plamo3_convert_safetensors(
     const TensorMeta* lmh   = need("lm_head.weight");
     if (!fnorm || !lmh ||
         !write_norm_tensor(sf, data_base, *fnorm, 1.0f, out_f) ||
-        !write_q4_tensor(sf, data_base, *lmh, out_f, true)) {
+        !write_q4_tensor(sf, data_base, *lmh, out_f)) {
         fclose(sf); fclose(out_f); remove(tmp_path.c_str()); return -9;
     }
 
@@ -603,9 +582,9 @@ extern "C" int plamo3_convert_safetensors(
     hdr.tag_id = 16;
     hdr.pad_id = 3;
     hdr.qtype_embed = 0;
-    hdr.qtype_attn = 3;
-    hdr.qtype_mlp = 3;
-    hdr.qtype_head = 3;
+    hdr.qtype_attn = 0;
+    hdr.qtype_mlp = 0;
+    hdr.qtype_head = 0;
     hdr.tok_offset = tok_offset;
     hdr.tok_size = tok_blob.size();
     hdr.weights_offset = weights_offset;

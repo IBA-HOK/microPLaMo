@@ -1,7 +1,6 @@
 #include <jni.h>
 #include <string.h>
 #include <string>
-#include <vector>
 #include "plamo3_nano.h"
 
 struct JniStreamCtx {
@@ -121,74 +120,4 @@ Java_dev_plamo3nano_Plamo3Native_nativeTranslate(
     return env->NewStringUTF(summary);
 }
 
-
-JNIEXPORT jobjectArray JNICALL
-Java_dev_plamo3nano_Plamo3Native_nativeTranslateBatch(
-    JNIEnv* env, jclass, jlong handle,
-    jobjectArray jtexts, jstring jsrc, jstring jtgt, jstring jform,
-    jint maxNewTokens
-) {
-    jclass strCls = env->FindClass("java/lang/String");
-    auto* ctx = (Plamo3Ctx*)(uintptr_t)handle;
-    if (!ctx || !jtexts) return env->NewObjectArray(0, strCls, nullptr);
-
-    jsize count = env->GetArrayLength(jtexts);
-    if (count <= 0) return env->NewObjectArray(0, strCls, nullptr);
-    if (count > 4) count = 4;
-
-    std::vector<jstring> jstrs(count, nullptr);
-    std::vector<const char*> cstrs(count, "");
-    for (jsize i = 0; i < count; ++i) {
-        jstrs[i] = (jstring)env->GetObjectArrayElement(jtexts, i);
-        cstrs[i] = jstrs[i] ? env->GetStringUTFChars(jstrs[i], nullptr) : "";
-    }
-    const char* src  = jsrc  ? env->GetStringUTFChars(jsrc, nullptr)  : "";
-    const char* tgt  = env->GetStringUTFChars(jtgt, nullptr);
-    const char* form = jform ? env->GetStringUTFChars(jform, nullptr) : "";
-
-    std::vector<std::vector<char>> bufs(count, std::vector<char>(65536, 0));
-    std::vector<char*> out_ptrs(count);
-    std::vector<size_t> out_caps(count);
-    for (jsize i = 0; i < count; ++i) {
-        out_ptrs[i] = bufs[i].data();
-        out_caps[i] = bufs[i].size();
-    }
-
-    Plamo3Stats st{};
-    int rc = plamo3_translate_batch(
-        ctx, cstrs.data(), (int)count, src, tgt, form, (int)maxNewTokens,
-        out_ptrs.data(), out_caps.data(), &st
-    );
-
-    for (jsize i = 0; i < count; ++i) {
-        if (jstrs[i]) {
-            env->ReleaseStringUTFChars(jstrs[i], cstrs[i]);
-            env->DeleteLocalRef(jstrs[i]);
-        }
-    }
-    if (jsrc)  env->ReleaseStringUTFChars(jsrc, src);
-    env->ReleaseStringUTFChars(jtgt, tgt);
-    if (jform) env->ReleaseStringUTFChars(jform, form);
-
-    jobjectArray res = env->NewObjectArray(count + 1, strCls, nullptr);
-    for (jsize i = 0; i < count; ++i) {
-        jstring s = env->NewStringUTF(rc >= 0 ? bufs[i].data() : "");
-        env->SetObjectArrayElement(res, i, s);
-        env->DeleteLocalRef(s);
-    }
-    char summary[256];
-    if (rc < 0) {
-        snprintf(summary, sizeof(summary), "ERROR(%d)", rc);
-    } else {
-        snprintf(summary, sizeof(summary),
-            "batch=%d | prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s)",
-            (int)count, st.prompt_tokens, st.prefill_ms, st.gen_tokens, st.decode_ms, st.tok_per_sec);
-    }
-    jstring js = env->NewStringUTF(summary);
-    env->SetObjectArrayElement(res, count, js);
-    env->DeleteLocalRef(js);
-    return res;
-}
-
 } // extern "C"
-

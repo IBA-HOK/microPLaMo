@@ -6,14 +6,15 @@ public final class Plamo3Native {
     }
 
     public interface TokenCallback {
+        /** Return true to abort generation early. */
         boolean onToken(String piece);
     }
 
     public interface ProgressCallback {
-        void onProgress(int pct, String msg);
+        void onProgress(int pct, String message);
     }
 
-    public static native long nativeOpen(String path, int maxCtx, int nThreads);
+    public static native long nativeOpen(String modelPath, int maxCtx, int nThreads);
     public static native void nativeClose(long handle);
     public static native int nativeConvertSafetensors(
         String safetensorsPath,
@@ -30,13 +31,5 @@ public final class Plamo3Native {
         String form,
         int maxNewTokens,
         TokenCallback callback
-    );
-    public static native String[] nativeTranslateBatch(
-        long handle,
-        String[] texts,
-        String srcLang,
-        String tgtLang,
-        String form,
-        int maxNewTokens
     );
 }

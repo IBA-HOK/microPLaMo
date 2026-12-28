@@ -9,7 +9,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="MicroPlamo // 0.8B"
+        android:text="PLaMo 3 NANO // 53 LANGS"
         android:textColor="#FFFFFF"
         android:textSize="20sp"
         android:textStyle="bold"
@@ -42,89 +42,72 @@
 
         <Button
             android:id="@+id/btnDownload"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:layout_weight="1"
             android:text="自動DL"
-            android:textSize="12sp"
             android:backgroundTint="#2E5A88"
             android:textColor="#FFFFFF" />
 
         <Button
             android:id="@+id/btnLoad"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:layout_weight="1"
             android:layout_marginStart="6dp"
             android:text=".p3q"
-            android:textSize="12sp"
             android:backgroundTint="#232329"
             android:textColor="#FFFFFF" />
 
-        <Button
-            android:id="@+id/btnPdf"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_weight="1.15"
-            android:layout_marginStart="6dp"
-            android:text="PDF翻訳"
-            android:textSize="12sp"
-            android:backgroundTint="#3B4252"
-            android:textColor="#FFFFFF" />
-
-        <Button
-            android:id="@+id/btnGlossary"
+        <Spinner
+            android:id="@+id/spForm"
             android:layout_width="0dp"
             android:layout_height="40dp"
             android:layout_weight="1"
             android:layout_marginStart="6dp"
-            android:text="辞書"
-            android:textSize="12sp"
-            android:backgroundTint="#2D3A3A"
-            android:textColor="#FFFFFF" />
-
-        <Button
-            android:id="@+id/btnSave"
-            android:layout_width="0dp"
-            android:layout_height="40dp"
-            android:layout_weight="0.85"
-            android:layout_marginStart="6dp"
-            android:text="保存"
-            android:textSize="12sp"
-            android:backgroundTint="#232329"
-            android:textColor="#FFFFFF" />
+            android:background="#1A1A1F" />
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:orientation="horizontal">
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
         <Spinner
-            android:id="@+id/spDirection"
+            android:id="@+id/spSource"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:background="#1A1A1F" />
 
-        <Spinner
-            android:id="@+id/spForm"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_weight="1"
+        <Button
+            android:id="@+id/btnSwap"
+            android:layout_width="48dp"
+            android:layout_height="40dp"
             android:layout_marginStart="6dp"
+            android:layout_marginEnd="6dp"
+            android:padding="0dp"
+            android:text="⇄"
+            android:textSize="16sp"
+            android:backgroundTint="#232329"
+            android:textColor="#FFFFFF" />
+
+        <Spinner
+            android:id="@+id/spTarget"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
             android:background="#1A1A1F" />
     </LinearLayout>
 
     <EditText
         android:id="@+id/etInput"
         android:layout_width="match_parent"
-        android:layout_height="112dp"
+        android:layout_height="115dp"
         android:layout_marginTop="10dp"
         android:background="#16161B"
         android:gravity="top|start"
-        android:hint="翻訳したい日本語または英語を入力（または「PDF翻訳」を選択）..."
+        android:hint="翻訳したいテキストを入力 (53言語対応)..."
         android:padding="12dp"
         android:textColor="#FFFFFF"
         android:textColorHint="#666670"
@@ -141,15 +124,11 @@
         android:textStyle="bold" />
 
     <ScrollView
-        android:id="@+id/svOutput"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:layout_marginTop="10dp"
         android:background="#16161B"
-        android:fillViewport="true"
-        android:overScrollMode="always"
-        android:scrollbars="vertical"
         android:padding="12dp">
 
         <TextView
@@ -158,7 +137,7 @@
             android:layout_height="wrap_content"
             android:textIsSelectable="true"
             android:textColor="#F0F0F5"
-            android:textSize="15sp"
+            android:textSize="16sp"
             android:lineSpacingExtra="4dp" />
     </ScrollView>
 

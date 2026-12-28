@@ -16,7 +16,7 @@ import struct
 import time
 import numpy as np
 
-QTYPE_MAP = {"q4": 0, "q3": 1, "q2": 2, "q4r4": 3}
+QTYPE_MAP = {"q4": 0, "q3": 1, "q2": 2}
 
 PRESETS = {
     # High-quality baseline: all 53 langs, Q4_0 everywhere (~478 MiB)
@@ -30,6 +30,12 @@ PRESETS = {
     # JA/EN Ultra: 36K vocab, Q4 attn + Q3 head/embed + Q2_A64 MLP (~241 MiB)
     "jaen_ultra": dict(embed="q3", attn="q4", mlp="q2", head="q3", vocab_limit=36000),
     # Absolute Limit: 32K vocab, Q3 attn/head + Q2_A64 embed/MLP (~208 MiB)
+    # Full-Multilingual Ultra (all 53 langs, 107.5K vocab): Q4 attn + Q3 embed/head + Q2_A64 MLP (~334 MiB)
+    "multi_ultra": dict(embed="q3", attn="q4", mlp="q2", head="q3", vocab_limit=0),
+    # Full-Multilingual Limit (all 53 langs, 107.5K vocab): Q3 attn/head + Q2_A64 embed/MLP (~302 MiB)
+    "multi_limit": dict(embed="q2", attn="q3", mlp="q2", head="q3", vocab_limit=0),
+    # Full-Multilingual All-Q2 (all 53 langs, 107.5K vocab): Q2_A64 everywhere (~269 MiB)
+    "multi_all_q2": dict(embed="q2", attn="q2", mlp="q2", head="q2", vocab_limit=0),
     "jaen_limit": dict(embed="q2", attn="q3", mlp="q2", head="q3", vocab_limit=32000),
 }
 
@@ -185,27 +191,6 @@ def quantize_q4_0(w_f32, mse_opt=True):
     return out.tobytes()
 
 
-def quantize_q4_0_r4(w_f32, mse_opt=True):
-    """
-    Lossless 4-row interleaved Q4_0_R4 layout for ARM64 sdot / x86 AVX2 sequential access.
-    Tile per 4 rows x 32 cols (72 bytes): [4 x fp16 scales (8B)][4 x 16B packed nibbles (64B)].
-    """
-    rows, cols = w_f32.shape
-    nb = cols // 32
-    raw = np.frombuffer(quantize_q4_0(w_f32, mse_opt=mse_opt), dtype=np.uint8).reshape(rows, nb, 18)
-    r_al = (rows // 4) * 4
-    parts = []
-    if r_al > 0:
-        g = raw[:r_al].reshape(r_al // 4, 4, nb, 18)
-        scales = g[:, :, :, :2].transpose(0, 2, 1, 3).reshape(r_al // 4, nb, 8)
-        qs = g[:, :, :, 2:].transpose(0, 2, 1, 3).reshape(r_al // 4, nb, 64)
-        tiles = np.concatenate([scales, qs], axis=2)
-        parts.append(tiles.tobytes())
-    if r_al < rows:
-        parts.append(raw[r_al:].tobytes())
-    return b"".join(parts)
-
-
 def quantize_q3_0(w_f32, mse_opt=True):
     """
     Symmetric 3-bit quantization (group size 32) with MSE-optimal clipping.
@@ -305,8 +290,6 @@ def quantize_matrix(w_f32, qname):
         sub = w_f32[i : i + chunk]
         if qname == "q4":
             parts.append(quantize_q4_0(sub))
-        elif qname == "q4r4":
-            parts.append(quantize_q4_0_r4(sub))
         elif qname == "q3":
             parts.append(quantize_q3_0(sub))
         elif qname == "q2":
@@ -329,15 +312,10 @@ def main():
     ap.add_argument("--model-dir", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--preset", choices=list(PRESETS.keys()), default="jaen_balanced")
-    ap.add_argument("--no-repack", action="store_true", help="Disable Q4_0_R4 4-row repacking (use legacy Q4_0)")
     args = ap.parse_args()
 
     t0 = time.time()
-    cfg_spec = dict(PRESETS[args.preset])
-    if not args.no_repack:
-        for k in ("attn", "mlp", "head"):
-            if cfg_spec[k] == "q4":
-                cfg_spec[k] = "q4r4"
+    cfg_spec = PRESETS[args.preset]
     print(f"[compress] Preset={args.preset} -> {cfg_spec}")
 
     with open(os.path.join(args.model_dir, "config.json"), encoding="utf-8") as f:
