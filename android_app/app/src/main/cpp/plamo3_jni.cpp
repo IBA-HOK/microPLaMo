@@ -34,6 +34,11 @@ static void jni_prog_cb(int pct, const char* msg, void* ud) {
 
 extern "C" {
 
+JNIEXPORT jstring JNICALL
+Java_dev_plamo3nano_Plamo3Native_nativeCpuKernel(JNIEnv* env, jclass) {
+    return env->NewStringUTF(plamo3_cpu_kernel());
+}
+
 JNIEXPORT jlong JNICALL
 Java_dev_plamo3nano_Plamo3Native_nativeOpen(
     JNIEnv* env, jclass, jstring jpath, jint maxCtx, jint nThreads

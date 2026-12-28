@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.plamo3nano"
-        minSdk = 31 // Nothing Phone (2) runs Android 13+ (API 33+)
+        minSdk = 28 // Android 9; 64-bit ARM only
         targetSdk = 35
         versionCode = 7
         versionName = "1.6"

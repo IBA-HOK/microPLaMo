@@ -26,6 +26,9 @@ typedef int (*Plamo3TokenCb)(const char* utf8_piece, void* user_data);
 /* Conversion progress callback: pct in [0, 100], msg is short status string. */
 typedef void (*Plamo3ProgressCb)(int pct, const char* msg, void* user_data);
 
+/* Active Q4 kernel selected for this process. */
+const char* plamo3_cpu_kernel(void);
+
 Plamo3Ctx* plamo3_open(const char* model_path, int max_ctx, int n_threads);
 void       plamo3_close(Plamo3Ctx* ctx);
 

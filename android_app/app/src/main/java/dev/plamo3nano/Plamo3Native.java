@@ -14,6 +14,7 @@ public final class Plamo3Native {
         void onProgress(int pct, String message);
     }
 
+    public static native String nativeCpuKernel();
     public static native long nativeOpen(String modelPath, int maxCtx, int nThreads);
     public static native void nativeClose(long handle);
     public static native int nativeConvertSafetensors(

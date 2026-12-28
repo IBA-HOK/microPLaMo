@@ -10,8 +10,8 @@ command -v "$CXX" >/dev/null 2>&1 || CXX=g++
 COMMON_FLAGS="-O3 -flto -fno-exceptions -fno-rtti -fno-math-errno -ffp-contract=fast -ffunction-sections -fdata-sections -Wl,--gc-sections -std=c++17"
 
 if [ "$ARCH" = "aarch64" ]; then
-    echo "[build] Target: ARM64 (Nothing Phone 2 / Snapdragon 8+ Gen 1: dotprod + fp16)"
-    ARCH_FLAGS="-march=armv8.2-a+dotprod+fp16"
+    echo "[build] Target: ARM64 (runtime SDOT / baseline NEON)"
+    ARCH_FLAGS="-march=armv8-a"
 else
     echo "[build] Target: $ARCH (native SIMD)"
     ARCH_FLAGS="-march=native"

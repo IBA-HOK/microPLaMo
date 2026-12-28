@@ -1,6 +1,16 @@
 # MicroPlamo — Nothing Phone (2) 向け PLaMo 3 Translate 0.8B 極限軽量化パッケージ
 
+**Built with PLaMo.**
+
 `pfnet/plamo-3-translate-0.8b` (890M params, BF16 = 1,698 MiB) を Nothing Phone (2)（Snapdragon 8+ Gen 1 / ARMv9 `dotprod` + `fp16`）向けに推論エンジンごと極限まで削ぎ落としたパッケージです。
+
+## モバイル版（Android 9+ / iOS）
+
+- Android ARM64 は基本命令セット ARMv8-A でビルドし、実行時に SDOT 対応なら SDOT、非対応なら通常の NEON を選択します。
+- Android は RAM 容量と空きメモリに応じてコンテキストを 1024 / 2048 / 4096 に設定します。実際の値と CPU カーネルはモデル読み込み完了時に表示されます。
+- アプリの Download / Get Model から、変換済み Q4 モデル（約 480 MiB）を取得します。端末内の safetensors 変換は不要です。SHA-256 を検証してからインストールします。
+- [モデル配布ページ（P3Q v1）](https://github.com/IBA-HOK/microPLaMo/releases/tag/model-p3q-v1) にモデル・SHA-256・原本ライセンスを公開します。モデルは [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) に従います。
+- Android 9 は 64 ビット OS・ARM64 ABI の端末が対象です。低 RAM 端末での動作を保証するものではありません。
 
 ## 構成ファイル
 

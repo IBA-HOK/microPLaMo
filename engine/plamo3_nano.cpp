@@ -6,7 +6,7 @@
  *
  * Zero external dependencies (only libc / libm / pthread).
  * Build (Android/Termux ARM64):
- *   clang++ -Os -flto -fno-exceptions -fno-rtti -march=armv8.2-a+dotprod+fp16 \
+ *   clang++ -Os -flto -fno-exceptions -fno-rtti -march=armv8-a \
  *     -ffunction-sections -fdata-sections -Wl,--gc-sections -DPLAMO3_MAIN \
  *     plamo3_nano.cpp -o plamo3-nano -lpthread -lm && strip -s plamo3-nano
  * Build (Linux x86_64):
@@ -39,6 +39,22 @@
 #endif
 #if defined(__AVX2__)
 #include <immintrin.h>
+#endif
+
+// Linux/Android AArch64 exposes per-process CPU capabilities through auxv.
+// Never enable dotprod globally: only this isolated kernel may contain SDOT.
+#if defined(__linux__) && defined(__aarch64__)
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#ifndef HWCAP_ASIMDDP
+#define HWCAP_ASIMDDP (1UL << 20)
+#endif
+#define PLAMO3_RUNTIME_DOTPROD 1
+#if defined(__clang__)
+#define PLAMO3_DOTPROD_ATTR __attribute__((target("dotprod"), noinline))
+#elif defined(__GNUC__)
+#define PLAMO3_DOTPROD_ATTR __attribute__((target("+dotprod"), noinline))
+#endif
 #endif
 
 namespace {
@@ -162,14 +178,18 @@ static void quantize_act_q8(const float* x, int cols, ActQ8& act) {
     }
 }
 
-/* ===================== Fast Dot Products (ARM64 NEON dotprod / x86 AVX2 / Scalar) ===================== */
-static inline float dot_q4_0_q8(const uint8_t* wrow, const ActQ8& act, int cols) {
+/* ===================== Fast Dot Products (runtime ARM64 SDOT / baseline NEON / x86 AVX2 / Scalar) ===================== */
+#if defined(PLAMO3_RUNTIME_DOTPROD)
+static bool cpu_has_dotprod() {
+    static const bool available = (getauxval(AT_HWCAP) & HWCAP_ASIMDDP) != 0;
+    return available;
+}
+static PLAMO3_DOTPROD_ATTR float dot_q4_0_q8_sdot(const uint8_t* wrow, const ActQ8& act, int cols) {
     int nb = cols / 32;
     float sumf = 0.0f;
     const int8_t* qx = act.q.data();
     const float*  sx = act.s32.data();
 
-#if defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD)
     const uint8x16_t mask_lo = vdupq_n_u8(0x0F);
     const int8x16_t  sub8    = vdupq_n_s8(8);
     for (int b = 0; b < nb; ++b) {
@@ -188,6 +208,52 @@ static inline float dot_q4_0_q8(const uint8_t* wrow, const ActQ8& act, int cols)
         int32_t s = vaddvq_s32(acc);
         sumf += (dw * sx[b]) * (float)s;
     }
+    return sumf;
+}
+#endif
+#if defined(__aarch64__) && defined(__ARM_NEON)
+static float dot_q4_0_q8_neon(const uint8_t* wrow, const ActQ8& act, int cols) {
+    int nb = cols / 32;
+    float sumf = 0.0f;
+    const int8_t* qx = act.q.data();
+    const float*  sx = act.s32.data();
+
+    const uint8x16_t mask_lo = vdupq_n_u8(0x0F);
+    const int8x16_t  sub8    = vdupq_n_s8(8);
+    for (int b = 0; b < nb; ++b) {
+        const uint8_t* blk = wrow + b * 18;
+        uint16_t dh;
+        memcpy(&dh, blk, 2);
+        float dw = fp16_to_fp32(dh);
+        uint8x16_t packed = vld1q_u8(blk + 2);
+        int8x16_t w0 = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(packed, mask_lo)), sub8);
+        int8x16_t w1 = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)), sub8);
+        int8x16_t x0 = vld1q_s8(qx + b * 32);
+        int8x16_t x1 = vld1q_s8(qx + b * 32 + 16);
+        // Four signed eight-lane products fit comfortably in int16 lanes.
+        // ARMv8-A NEON widening multiply/accumulate, no SDOT required.
+        int16x8_t acc = vmull_s8(vget_low_s8(w0), vget_low_s8(x0));
+        acc = vmlal_s8(acc, vget_high_s8(w0), vget_high_s8(x0));
+        acc = vmlal_s8(acc, vget_low_s8(w1), vget_low_s8(x1));
+        acc = vmlal_s8(acc, vget_high_s8(w1), vget_high_s8(x1));
+        int32_t s = vaddlvq_s16(acc);
+        sumf += (dw * sx[b]) * (float)s;
+    }
+    return sumf;
+}
+#endif
+static inline float dot_q4_0_q8(const uint8_t* wrow, const ActQ8& act, int cols) {
+    int nb = cols / 32;
+    float sumf = 0.0f;
+    const int8_t* qx = act.q.data();
+    const float*  sx = act.s32.data();
+
+#if defined(PLAMO3_RUNTIME_DOTPROD)
+    using DotKernel = float (*)(const uint8_t*, const ActQ8&, int);
+    static const DotKernel kernel = cpu_has_dotprod() ? dot_q4_0_q8_sdot : dot_q4_0_q8_neon;
+    return kernel(wrow, act, cols);
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+    return dot_q4_0_q8_neon(wrow, act, cols);
 #elif defined(__AVX2__)
     const __m128i mask_lo = _mm_set1_epi8(0x0F);
     const __m256i sub8    = _mm256_set1_epi8(8);
@@ -925,6 +991,18 @@ struct Plamo3Ctx {
         }
     }
 };
+
+extern "C" const char* plamo3_cpu_kernel(void) {
+#if defined(PLAMO3_RUNTIME_DOTPROD)
+    return cpu_has_dotprod() ? "SDOT" : "NEON";
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+    return "NEON";
+#elif defined(__AVX2__)
+    return "AVX2";
+#else
+    return "Scalar";
+#endif
+}
 
 extern "C" Plamo3Ctx* plamo3_open(const char* model_path, int max_ctx, int n_threads) {
     int fd = open(model_path, O_RDONLY);

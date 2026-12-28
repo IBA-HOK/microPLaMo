@@ -7,14 +7,14 @@ SDK=${ANDROID_HOME:-/tmp/android_sdk}
 BT=$SDK/build-tools/35.0.0
 ANDROID_JAR=$SDK/platforms/android-35/android.jar
 NDK_DIR=$(ls -d "$SDK"/ndk/* | head -n 1)
-CLANGXX=$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang++
+CLANGXX=$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang++
 
 WORK=/tmp/plamo3_apk_work
 rm -rf "$WORK"
 mkdir -p "$WORK/res_flat" "$WORK/obj" "$WORK/gen" "$WORK/apk_stage/lib/arm64-v8a"
 
 "$CLANGXX" -std=c++17 -O3 -flto -fno-exceptions -fno-rtti -fno-math-errno -ffp-contract=fast \
-  -march=armv8.2-a+dotprod+fp16 -DPLAMO3_TARGET_DEVICE=${PLAMO3_TARGET_DEVICE_DEF:-1} \
+  -march=armv8-a -DPLAMO3_TARGET_DEVICE=${PLAMO3_TARGET_DEVICE_DEF:-1} \
   -ffunction-sections -fdata-sections \
   -Iengine -shared -fPIC -static-libstdc++ \
   android_app/app/src/main/cpp/plamo3_jni.cpp \
@@ -36,7 +36,7 @@ javac --release 11 -cp "$ANDROID_JAR" -d "$WORK/obj" \
   android_app/app/src/main/java/dev/plamo3nano/Plamo3Glossary.java \
   android_app/app/src/main/java/dev/plamo3nano/MainActivity.java
 
-"$BT/d8" --release --min-api 31 --lib "$ANDROID_JAR" \
+"$BT/d8" --release --min-api 28 --lib "$ANDROID_JAR" \
   --output "$WORK/apk_stage" $(find "$WORK/obj" -name '*.class')
 
 python3 - << PY

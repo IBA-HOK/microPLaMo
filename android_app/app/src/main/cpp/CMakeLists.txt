@@ -4,7 +4,7 @@ project(plamo3_nano_jni LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Extreme size & speed optimization for Nothing Phone (2) (Snapdragon 8+ Gen 1: ARMv9 dotprod + fp16)
+# Baseline ARMv8-A; the inference engine selects SDOT at runtime.
 add_library(plamo3_nano SHARED
     plamo3_jni.cpp
     ../../../../../engine/plamo3_nano.cpp
@@ -24,7 +24,7 @@ target_compile_options(plamo3_nano PRIVATE
     -ffp-contract=fast
     -ffunction-sections
     -fdata-sections
-    $<$<STREQUAL:${ANDROID_ABI},arm64-v8a>:-march=armv8.2-a+dotprod+fp16>
+    $<$<STREQUAL:${ANDROID_ABI},arm64-v8a>:-march=armv8-a>
 )
 
 target_link_options(plamo3_nano PRIVATE

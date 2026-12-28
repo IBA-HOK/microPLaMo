@@ -16,6 +16,16 @@
         android:letterSpacing="0.08" />
 
     <TextView
+        android:id="@+id/modelLicense"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Built with PLaMo · Model license"
+        android:textColor="#9A9AA4"
+        android:textSize="12sp"
+        android:clickable="true"
+        android:focusable="true" />
+
+    <TextView
         android:id="@+id/tvStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

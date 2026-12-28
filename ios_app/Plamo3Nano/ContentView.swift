@@ -19,6 +19,7 @@ struct ContentView: View {
     @State private var srcLang: String = "en"
     @State private var tgtLang: String = "ja"
     @State private var formStyle: String = ""
+    @State private var showModelLicense = false
     @State private var showPdfPicker: Bool = false
     @State private var showPdfModeDialog: Bool = false
     @State private var pdfExportMode: Bool = false
@@ -37,7 +38,7 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     Button(engine.isLoaded ? "Reload" : "Get Model") {
                         if engine.isLoaded { engine.loadModel() }
-                        else { engine.downloadAndConvertModel() }
+                        else { showModelLicense = true }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(engine.isBusy || engine.isTranslating)
@@ -51,6 +52,10 @@ struct ContentView: View {
 
                     Spacer()
                 }
+
+                Link("Built with PLaMo · Model license", destination: URL(string: "https://github.com/IBA-HOK/microPLaMo/releases/download/model-p3q-v1/PLaMo-Community-LICENSE.txt")!)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
 
                 HStack(spacing: 8) {
                     Picker("Source", selection: $srcLang) {
@@ -142,6 +147,10 @@ struct ContentView: View {
             .padding()
             .navigationTitle("MicroPlamo")
             .navigationBarTitleDisplayMode(.inline)
+            .confirmationDialog("Download PLaMo model (~480 MiB). By continuing, you agree to the PLaMo Community License.", isPresented: $showModelLicense, titleVisibility: .visible) {
+                Button("Agree and download") { engine.downloadModel() }
+                Button("Cancel", role: .cancel) {}
+            }
             .confirmationDialog("Choose PDF translation mode", isPresented: $showPdfModeDialog, titleVisibility: .visible) {
                 Button("Text only (on screen)") {
                     pdfExportMode = false

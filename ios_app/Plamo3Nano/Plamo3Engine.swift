@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import Combine
 
 private final class StreamCallbackBox {
@@ -43,7 +44,8 @@ final class Plamo3Engine: ObservableObject {
     private let worker = DispatchQueue(label: "dev.plamo3nano.inference", qos: .userInteractive)
     private var abortFlag = false
 
-    private static let hfBase = "https://huggingface.co/pfnet/plamo-3-translate-0.8b/resolve/main/"
+    private static let modelBase = "https://github.com/IBA-HOK/microPLaMo/releases/download/model-p3q-v1/"
+    private static let modelAsset = "PLaMo-3-Translate-0.8B-q4-full.p3q"
 
     var modelFileURL: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -89,68 +91,63 @@ final class Plamo3Engine: ObservableObject {
         }
     }
 
-    func downloadAndConvertModel() {
+    func downloadModel() {
         guard !isBusy else { return }
         isBusy = true
         progress = 0.0
-        statusText = "Downloading model from Hugging Face..."
-
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let sfURL  = docs.appendingPathComponent("model.safetensors")
-        let tokURL = docs.appendingPathComponent("tokenizer.jsonl")
-        let cfgURL = docs.appendingPathComponent("config.json")
+        statusText = "Downloading pre-quantized PLaMo model..."
         let outURL = modelFileURL
 
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                try await Self.download(from: Self.hfBase + "config.json", to: cfgURL)
-                await MainActor.run { self?.progress = 0.05; self?.statusText = "Downloading tokenizer.jsonl..." }
-                try await Self.download(from: Self.hfBase + "tokenizer.jsonl", to: tokURL)
-                await MainActor.run { self?.progress = 0.15; self?.statusText = "Downloading model.safetensors (approx. 1.6 GB)..." }
-                try await Self.download(from: Self.hfBase + "model.safetensors", to: sfURL)
-                await MainActor.run { self?.progress = 0.65; self?.statusText = "Converting to Q4_0_R4 on device..." }
-
-                let pbox = ProgressCallbackBox { pct, msg in
-                    Task { @MainActor [weak self] in
-                        self?.progress = 0.65 + 0.35 * (Double(pct) / 100.0)
-                        self?.statusText = "Converting \(pct)%: \(msg)"
-                    }
+                let checksumURL = URL(string: Self.modelBase + Self.modelAsset + ".sha256")!
+                let (data, response) = try await URLSession.shared.data(from: checksumURL)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                      let text = String(data: data, encoding: .utf8),
+                      let expected = text.split(whereSeparator: { $0.isWhitespace }).first,
+                      expected.count == 64,
+                      expected.allSatisfy({ $0.isHexDigit }) else {
+                    throw URLError(.cannotParseResponse)
                 }
-                let rc = plamo3_convert_safetensors(
-                    sfURL.path, tokURL.path, cfgURL.path, outURL.path,
-                    cProgressCallback, Unmanaged.passUnretained(pbox).toOpaque()
-                )
-                try? FileManager.default.removeItem(at: sfURL)
-                try? FileManager.default.removeItem(at: tokURL)
-                try? FileManager.default.removeItem(at: cfgURL)
+                let modelURL = URL(string: Self.modelBase + Self.modelAsset)!
+                let (tmp, modelResponse) = try await URLSession.shared.download(from: modelURL)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                guard let modelHTTP = modelResponse as? HTTPURLResponse,
+                      (200..<300).contains(modelHTTP.statusCode) else {
+                    throw URLError(.badServerResponse)
+                }
+                await MainActor.run { self?.progress = 0.9; self?.statusText = "Verifying model SHA-256..." }
 
+                let file = try FileHandle(forReadingFrom: tmp)
+                defer { try? file.close() }
+                var sha = SHA256()
+                while let chunk = try file.read(upToCount: 262144), !chunk.isEmpty {
+                    sha.update(data: chunk)
+                }
+                let actual = sha.finalize().map { String(format: "%02x", $0) }.joined()
+                guard actual.lowercased() == expected.lowercased() else {
+                    throw NSError(domain: "Plamo3DL", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "Model checksum mismatch"])
+                }
+
+                let fm = FileManager.default
+                if fm.fileExists(atPath: outURL.path) {
+                    _ = try fm.replaceItemAt(outURL, withItemAt: tmp)
+                } else {
+                    try fm.moveItem(at: tmp, to: outURL)
+                }
                 await MainActor.run { [weak self] in
                     self?.isBusy = false
-                    if rc == 0 {
-                        self?.progress = 1.0
-                        self?.loadModel()
-                    } else {
-                        self?.statusText = "Conversion failed (code=\(rc))"
-                    }
+                    self?.progress = 1.0
+                    self?.loadModel()
                 }
             } catch {
                 await MainActor.run { [weak self] in
                     self?.isBusy = false
-                    self?.statusText = "Download failed: \(error.localizedDescription)"
+                    self?.statusText = "Model download failed: \(error.localizedDescription)"
                 }
             }
         }
-    }
-
-    private static func download(from urlStr: String, to dst: URL) async throws {
-        guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
-        let (tmp, resp) = try await URLSession.shared.download(from: url)
-        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
-            throw NSError(domain: "Plamo3DL", code: http.statusCode,
-                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
-        }
-        try? FileManager.default.removeItem(at: dst)
-        try FileManager.default.moveItem(at: tmp, to: dst)
     }
 
     func stop() {

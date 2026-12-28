@@ -1,6 +1,9 @@
 package dev.plamo3nano;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -17,6 +20,10 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Locale;
@@ -26,8 +33,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     private static final int REQ_PICK_MODEL = 1001;
-    private static final String HF_BASE =
-        "https://huggingface.co/pfnet/plamo-3-translate-0.8b/resolve/main/";
+    private static final String MODEL_BASE =
+        "https://github.com/IBA-HOK/microPLaMo/releases/download/model-p3q-v1/";
+    private static final String MODEL_ASSET = "PLaMo-3-Translate-0.8B-q4-full.p3q";
+    private static final long MIB = 1024L * 1024L;
+    private static final long GIB = 1024L * MIB;
 
     // All 53 official PLaMo 3 Translate languages + ja-easy (Easy Japanese).
     // Frequently used languages are pinned at the top, followed by the rest alphabetically by code.
@@ -122,6 +132,7 @@ public class MainActivity extends Activity {
         btnTranslate = findViewById(R.id.btnTranslate);
         btnLoad = findViewById(R.id.btnLoad);
         btnDownload = findViewById(R.id.btnDownload);
+        findViewById(R.id.modelLicense).setOnClickListener(v -> openModelLicense());
 
         String[] srcLabels = new String[LANGS.length + 1];
         srcLabels[0] = "Auto detect";
@@ -176,7 +187,13 @@ public class MainActivity extends Activity {
         btnDownload.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                startAutoDownloadAndConvert();
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Download PLaMo model")
+                    .setMessage("Download the pre-quantized model (about 480 MiB). By continuing, you agree to the PLaMo Community License.")
+                    .setNeutralButton("Read license", (dialog, which) -> openModelLicense())
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Agree and download", (dialog, which) -> startModelDownload())
+                    .show();
             }
         });
 
@@ -293,6 +310,8 @@ public class MainActivity extends Activity {
                 conn.disconnect();
                 if (loc == null) throw new IOException("Redirect without Location");
                 url = new URL(url, loc);
+                if (!"https".equals(url.getProtocol())) throw new IOException("Insecure redirect");
+                conn = null;
                 continue;
             }
             break;
@@ -324,69 +343,72 @@ public class MainActivity extends Activity {
                     updateProgress(p, msg);
                 }
             }
+            if (total >= 0 && readSum != total) throw new IOException("Incomplete download");
         } finally {
             conn.disconnect();
         }
     }
 
-    private void startAutoDownloadAndConvert() {
+    private void openModelLicense() {
+        Intent license = new Intent(Intent.ACTION_VIEW, Uri.parse(MODEL_BASE + "PLaMo-Community-LICENSE.txt"));
+        try { startActivity(license); } catch (android.content.ActivityNotFoundException ignored) { }
+    }
+
+    private static String sha256(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = Files.newInputStream(file.toPath())) {
+            byte[] buf = new byte[256 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) digest.update(buf, 0, n);
+        }
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : digest.digest()) hex.append(String.format(Locale.US, "%02x", b & 0xff));
+        return hex.toString();
+    }
+
+    private void startModelDownload() {
         setBusy(true);
-        updateProgress(0, "Downloading model from Hugging Face...");
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                File tmpDir = new File(getCacheDir(), "hf_dl");
-                tmpDir.mkdirs();
-                File fCfg = new File(tmpDir, "config.json");
-                File fTok = new File(tmpDir, "tokenizer.jsonl");
-                File fSf  = new File(tmpDir, "model.safetensors");
-                File fOut = new File(getFilesDir(), "model.p3q");
-                File fTmpOut = new File(getFilesDir(), "model.p3q.tmp");
-                try {
-                    downloadFile(HF_BASE + "config.json", fCfg, 0, 2, "config.json");
-                    downloadFile(HF_BASE + "tokenizer.jsonl", fTok, 2, 3, "tokenizer.jsonl");
-                    downloadFile(HF_BASE + "model.safetensors", fSf, 5, 55, "model.safetensors");
-
-                    updateProgress(60, "Converting to Q4_0 on device...");
-                    int rc = Plamo3Native.nativeConvertSafetensors(
-                        fSf.getAbsolutePath(),
-                        fTok.getAbsolutePath(),
-                        fCfg.getAbsolutePath(),
-                        fTmpOut.getAbsolutePath(),
-                        new Plamo3Native.ProgressCallback() {
-                            @Override
-                            public void onProgress(int pct, String message) {
-                                int mapped = 60 + (pct * 38) / 100;
-                                updateProgress(mapped, "Converting (" + pct + "%): " + message);
-                            }
-                        }
-                    );
-                    if (rc != 0) {
-                        throw new IOException("Conversion error (code=" + rc + ")");
-                    }
-                    if (fOut.exists()) fOut.delete();
-                    if (!fTmpOut.renameTo(fOut)) {
-                        throw new IOException("Failed to save model.p3q");
-                    }
-                    fSf.delete();
-                    fTok.delete();
-                    fCfg.delete();
-
-                    updateProgress(100, "Conversion complete. Loading model...");
-                    setBusy(false);
-                    loadModelFile(fOut.getAbsolutePath());
-                } catch (final Exception e) {
-                    fTmpOut.delete();
-                    setBusy(false);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            tvStatus.setText("Download or conversion failed: " + e.getMessage());
-                        }
-                    });
+        updateProgress(0, "Downloading pre-quantized PLaMo model...");
+        executor.execute(() -> {
+            File out = new File(getFilesDir(), "model.p3q");
+            File tmp = new File(getFilesDir(), "model.p3q.download");
+            File checksum = new File(getCacheDir(), "model.p3q.sha256");
+            try {
+                if (getFilesDir().getUsableSpace() < 520 * MIB) {
+                    throw new IOException("At least 520 MiB of free storage is required");
                 }
+                downloadFile(MODEL_BASE + MODEL_ASSET + ".sha256", checksum, 0, 1, "checksum");
+                String expected = new String(Files.readAllBytes(checksum.toPath()),
+                    StandardCharsets.US_ASCII).trim().split("\\s+")[0];
+                if (!expected.matches("[a-fA-F0-9]{64}")) throw new IOException("Invalid model checksum");
+                downloadFile(MODEL_BASE + MODEL_ASSET, tmp, 1, 96, "PLaMo Q4 model");
+                updateProgress(98, "Verifying model SHA-256...");
+                if (!expected.equalsIgnoreCase(sha256(tmp))) throw new IOException("Model checksum mismatch");
+                // Same directory, atomic replacement keeps a previously installed model intact on failure.
+                Files.move(tmp.toPath(), out.toPath(), StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+                updateProgress(100, "Model ready. Loading...");
+                loadModelFile(out.getAbsolutePath());
+            } catch (Exception e) {
+                setBusy(false);
+                runOnUiThread(() -> tvStatus.setText("Model download failed: " + e.getMessage()));
+            } finally {
+                tmp.delete();
+                checksum.delete();
             }
         });
+    }
+
+    // Select a context budget on each model load using device RAM and current pressure.
+    private int chooseMaxContext() {
+        ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return 1024;
+        ActivityManager.MemoryInfo mem = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mem);
+        if (am.isLowRamDevice() || mem.lowMemory || mem.totalMem <= 4 * GIB ||
+            mem.availMem < 1 * GIB) return 1024;
+        if (mem.totalMem <= 6 * GIB || mem.availMem < 2 * GIB) return 2048;
+        return 4096;
     }
 
     @Override
@@ -439,7 +461,8 @@ public class MainActivity extends Activity {
                     modelHandle = 0L;
                 }
                 long t0 = System.nanoTime();
-                final long h = Plamo3Native.nativeOpen(path, 4096, 4);
+                final int maxCtx = chooseMaxContext();
+                final long h = Plamo3Native.nativeOpen(path, maxCtx, 4);
                 final double dtMs = (System.nanoTime() - t0) / 1e6;
                 modelHandle = h;
                 runOnUiThread(new Runnable() {
@@ -447,9 +470,11 @@ public class MainActivity extends Activity {
                     public void run() {
                         btnLoad.setEnabled(true);
                         btnDownload.setEnabled(true);
+                        btnTranslate.setEnabled(true);
+                        progressBar.setVisibility(View.GONE);
                         if (h != 0L) {
                             tvStatus.setText(String.format(Locale.US,
-                                "Ready (%.1f ms, 53 languages, 4 threads)", dtMs));
+                                "Ready (%.1f ms, ctx=%d, %s, 4 threads)", dtMs, maxCtx, Plamo3Native.nativeCpuKernel()));
                         } else {
                             tvStatus.setText("Failed to load model (check .p3q format)");
                         }
