@@ -32,60 +32,60 @@ public class MainActivity extends Activity {
     // All 53 official PLaMo 3 Translate languages + ja-easy (Easy Japanese).
     // Frequently used languages are pinned at the top, followed by the rest alphabetically by code.
     private static final String[][] LANGS = new String[][]{
-        {"ja",      "日本語 (ja)"},
-        {"en",      "英語 / English (en)"},
-        {"ja-easy", "やさしい日本語 (ja-easy)"},
-        {"zh-hans", "中国語・簡体 (zh-hans)"},
-        {"zh-hant", "中国語・繁体 (zh-hant)"},
-        {"ko",      "韓国語 / 한국어 (ko)"},
-        {"fr",      "フランス語 / Français (fr)"},
-        {"de",      "ドイツ語 / Deutsch (de)"},
-        {"es",      "スペイン語 / Español (es)"},
-        {"it",      "イタリア語 / Italiano (it)"},
-        {"ru",      "ロシア語 / Русский (ru)"},
-        {"ar",      "アラビア語 / العربية (ar)"},
-        {"id",      "インドネシア語 (id)"},
-        {"th",      "タイ語 / ไทย (th)"},
-        {"vi",      "ベトナム語 / Tiếng Việt (vi)"},
-        {"nl",      "オランダ語 / Nederlands (nl)"},
-        {"az",      "アゼルバイジャン語 (az)"},
-        {"be",      "ベラルーシ語 (be)"},
-        {"bg",      "ブルガリア語 (bg)"},
-        {"bn",      "ベンガル語 (bn)"},
-        {"ca",      "カタルーニャ語 (ca)"},
-        {"ceb",     "セブアノ語 (ceb)"},
-        {"et",      "エストニア語 (et)"},
-        {"eu",      "バスク語 (eu)"},
-        {"fa",      "ペルシア語 (fa)"},
-        {"gu",      "グジャラート語 (gu)"},
-        {"he",      "ヘブライ語 (he)"},
-        {"hi",      "ヒンディー語 (hi)"},
-        {"hr",      "クロアチア語 (hr)"},
-        {"hu",      "ハンガリー語 (hu)"},
-        {"hy",      "アルメニア語 (hy)"},
-        {"jv",      "ジャワ語 (jv)"},
-        {"ka",      "ジョージア語 (ka)"},
-        {"kk",      "カザフ語 (kk)"},
-        {"km",      "クメール語 (km)"},
-        {"lt",      "リトアニア語 (lt)"},
-        {"lv",      "ラトビア語 (lv)"},
-        {"ml",      "マラヤーラム語 (ml)"},
-        {"mr",      "マラーティー語 (mr)"},
-        {"ms",      "マレー語 (ms)"},
-        {"my",      "ビルマ語 (my)"},
-        {"ne",      "ネパール語 (ne)"},
-        {"pa",      "パンジャーブ語 (pa)"},
-        {"pl",      "ポーランド語 (pl)"},
-        {"si",      "シンハラ語 (si)"},
-        {"sk",      "スロバキア語 (sk)"},
-        {"sl",      "スロベニア語 (sl)"},
-        {"sr",      "セルビア語 (sr)"},
-        {"sw",      "スワヒリ語 (sw)"},
-        {"ta",      "タミル語 (ta)"},
-        {"te",      "テルグ語 (te)"},
-        {"tl",      "タガログ語 (tl)"},
-        {"ur",      "ウルドゥー語 (ur)"},
-        {"uz",      "ウズベク語 (uz)"}
+        {"ja",      "日本語"},
+        {"en",      "English"},
+        {"ja-easy", "やさしい日本語"},
+        {"zh-hans", "简体中文"},
+        {"zh-hant", "繁體中文"},
+        {"ko",      "한국어"},
+        {"fr",      "Français"},
+        {"de",      "Deutsch"},
+        {"es",      "Español"},
+        {"it",      "Italiano"},
+        {"ru",      "Русский"},
+        {"ar",      "العربية"},
+        {"id",      "Bahasa Indonesia"},
+        {"th",      "ไทย"},
+        {"vi",      "Tiếng Việt"},
+        {"nl",      "Nederlands"},
+        {"az",      "Azərbaycanca"},
+        {"be",      "Беларуская"},
+        {"bg",      "Български"},
+        {"bn",      "বাংলা"},
+        {"ca",      "Català"},
+        {"ceb",     "Cebuano"},
+        {"et",      "Eesti"},
+        {"eu",      "Euskara"},
+        {"fa",      "فارسی"},
+        {"gu",      "ગુજરાતી"},
+        {"he",      "עברית"},
+        {"hi",      "हिन्दी"},
+        {"hr",      "Hrvatski"},
+        {"hu",      "Magyar"},
+        {"hy",      "Հայերեն"},
+        {"jv",      "Basa Jawa"},
+        {"ka",      "ქართული"},
+        {"kk",      "Қазақша"},
+        {"km",      "ខ្មែរ"},
+        {"lt",      "Lietuvių"},
+        {"lv",      "Latviešu"},
+        {"ml",      "മലയാളം"},
+        {"mr",      "मराठी"},
+        {"ms",      "Bahasa Melayu"},
+        {"my",      "မြန်မာဘာသာ"},
+        {"ne",      "नेपाली"},
+        {"pa",      "ਪੰਜਾਬੀ"},
+        {"pl",      "Polski"},
+        {"si",      "සිංහල"},
+        {"sk",      "Slovenčina"},
+        {"sl",      "Slovenščina"},
+        {"sr",      "Српски"},
+        {"sw",      "Kiswahili"},
+        {"ta",      "தமிழ்"},
+        {"te",      "తెలుగు"},
+        {"tl",      "Tagalog"},
+        {"ur",      "اردو"},
+        {"uz",      "Oʻzbekcha"}
     };
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
         btnDownload = findViewById(R.id.btnDownload);
 
         String[] srcLabels = new String[LANGS.length + 1];
-        srcLabels[0] = "Auto (自動判定)";
+        srcLabels[0] = "自動判定";
         String[] tgtLabels = new String[LANGS.length];
         for (int i = 0; i < LANGS.length; ++i) {
             srcLabels[i + 1] = LANGS[i][1];
@@ -142,7 +142,7 @@ public class MainActivity extends Activity {
             new String[]{"polite (丁寧語)", "plain (常体)", "default"}
         ));
 
-        // Default: Auto -> 日本語 (ja)
+        // Default: Auto -> 日本語
         spSource.setSelection(0);
         spTarget.setSelection(0);
 

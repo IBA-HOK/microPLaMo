@@ -27,8 +27,8 @@ struct ContentView: View {
     @State private var newTgtTerm: String = ""
 
     private let langs = [
-        ("auto", "自動"), ("en", "英語"), ("ja", "日本語"),
-        ("zh", "中国語"), ("ko", "韓国語"), ("fr", "フランス語"), ("de", "ドイツ語")
+        ("auto", "自動判定"), ("en", "English"), ("ja", "日本語"),
+        ("zh", "中文"), ("ko", "한국어"), ("fr", "Français"), ("de", "Deutsch")
     ]
 
     var body: some View {
