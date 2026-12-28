@@ -65,7 +65,13 @@ jobs:
           REV=$(curl -fsSL --retry 4 "https://huggingface.co/api/models/pfnet/plamo-3-translate-0.8b" | jq -er .sha)
           [[ "$REV" =~ ^[0-9a-f]{40}$ ]]
           BASE="https://huggingface.co/pfnet/plamo-3-translate-0.8b/resolve/$REV"
-          for file in config.json tokenizer.jsonl model.safetensors LICENSE; do
+          # LICENSE is a directory in the upstream model repository, with en and ja files.
+          # Fetch both originals first, before downloading the large weights.
+          curl --fail --location --retry 4 --output /tmp/plamo-model/LICENSE.en "$BASE/LICENSE/en"
+          curl --fail --location --retry 4 --output /tmp/plamo-model/LICENSE.ja "$BASE/LICENSE/ja"
+          test -s /tmp/plamo-model/LICENSE.en
+          test -s /tmp/plamo-model/LICENSE.ja
+          for file in config.json tokenizer.jsonl model.safetensors; do
             curl --fail --location --retry 4 --output "/tmp/plamo-model/$file" "$BASE/$file"
           done
           python3 -m venv /tmp/plamo-venv
@@ -83,7 +89,7 @@ jobs:
           PY
           g++ -std=c++17 -O3 -pthread -DPLAMO3_MAIN engine/plamo3_nano.cpp -o /tmp/plamo-smoke
           /tmp/plamo-smoke -m "/tmp/plamo-release/$ASSET" -s en -t ja -c 1024 -n 8 -p "Hello."
-          cp /tmp/plamo-model/LICENSE "/tmp/plamo-release/$LICENSE"
+          { cat /tmp/plamo-model/LICENSE.en; printf '\n\n'; cat /tmp/plamo-model/LICENSE.ja; } > "/tmp/plamo-release/$LICENSE"
           (cd /tmp/plamo-release && sha256sum "$ASSET" > "$ASSET.sha256")
           cat > /tmp/plamo-release-notes.md <<EOF
           Built with PLaMo.
