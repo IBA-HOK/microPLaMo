@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
         btnDownload = findViewById(R.id.btnDownload);
 
         String[] srcLabels = new String[LANGS.length + 1];
-        srcLabels[0] = "自動判定";
+        srcLabels[0] = "Auto detect";
         String[] tgtLabels = new String[LANGS.length];
         for (int i = 0; i < LANGS.length; ++i) {
             srcLabels[i + 1] = LANGS[i][1];
@@ -139,10 +139,10 @@ public class MainActivity extends Activity {
         ));
         spForm.setAdapter(new ArrayAdapter<>(
             this, android.R.layout.simple_spinner_dropdown_item,
-            new String[]{"polite (丁寧語)", "plain (常体)", "default"}
+            new String[]{"Polite", "Plain", "Default"}
         ));
 
-        // Default: Auto -> 日本語
+        // Default: Auto -> Japanese
         spSource.setSelection(0);
         spTarget.setSelection(0);
 
@@ -200,7 +200,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 final String text = etInput.getText().toString().trim();
                 if (modelHandle == 0L) {
-                    tvStatus.setText("「自動DL」または「.p3q」でモデルを準備してください");
+                    tvStatus.setText("Download a model or select a .p3q file first");
                     return;
                 }
                 if (text.isEmpty()) return;
@@ -217,7 +217,7 @@ public class MainActivity extends Activity {
                 abortFlag.set(false);
                 btnTranslate.setEnabled(false);
                 tvOutput.setText("");
-                tvStats.setText("推論中 (" + (src.isEmpty() ? "auto" : src) + " -> " + tgt + ")...");
+                tvStats.setText("Translating (" + (srcPos == 0 ? "Auto detect" : LANGS[srcPos - 1][1]) + " -> " + LANGS[tgtPos][1] + ")...");
 
                 executor.execute(new Runnable() {
                     @Override
@@ -331,7 +331,7 @@ public class MainActivity extends Activity {
 
     private void startAutoDownloadAndConvert() {
         setBusy(true);
-        updateProgress(0, "Hugging Face からモデルを取得中...");
+        updateProgress(0, "Downloading model from Hugging Face...");
         executor.execute(new Runnable() {
             @Override
             public void run() {
@@ -347,7 +347,7 @@ public class MainActivity extends Activity {
                     downloadFile(HF_BASE + "tokenizer.jsonl", fTok, 2, 3, "tokenizer.jsonl");
                     downloadFile(HF_BASE + "model.safetensors", fSf, 5, 55, "model.safetensors");
 
-                    updateProgress(60, "端末内で Q4_0 量子化変換中...");
+                    updateProgress(60, "Converting to Q4_0 on device...");
                     int rc = Plamo3Native.nativeConvertSafetensors(
                         fSf.getAbsolutePath(),
                         fTok.getAbsolutePath(),
@@ -357,22 +357,22 @@ public class MainActivity extends Activity {
                             @Override
                             public void onProgress(int pct, String message) {
                                 int mapped = 60 + (pct * 38) / 100;
-                                updateProgress(mapped, "変換中 (" + pct + "%): " + message);
+                                updateProgress(mapped, "Converting (" + pct + "%): " + message);
                             }
                         }
                     );
                     if (rc != 0) {
-                        throw new IOException("変換エラー (code=" + rc + ")");
+                        throw new IOException("Conversion error (code=" + rc + ")");
                     }
                     if (fOut.exists()) fOut.delete();
                     if (!fTmpOut.renameTo(fOut)) {
-                        throw new IOException("model.p3q の保存に失敗");
+                        throw new IOException("Failed to save model.p3q");
                     }
                     fSf.delete();
                     fTok.delete();
                     fCfg.delete();
 
-                    updateProgress(100, "変換完了・モデル読み込み中...");
+                    updateProgress(100, "Conversion complete. Loading model...");
                     setBusy(false);
                     loadModelFile(fOut.getAbsolutePath());
                 } catch (final Exception e) {
@@ -381,7 +381,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            tvStatus.setText("自動DL/変換失敗: " + e.getMessage());
+                            tvStatus.setText("Download or conversion failed: " + e.getMessage());
                         }
                     });
                 }
@@ -401,7 +401,7 @@ public class MainActivity extends Activity {
     }
 
     private void copyAndLoad(final Uri uri) {
-        tvStatus.setText("モデルをコピー中...");
+        tvStatus.setText("Copying model...");
         btnLoad.setEnabled(false);
         executor.execute(new Runnable() {
             @Override
@@ -421,7 +421,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            tvStatus.setText("読み込み失敗: " + e.getMessage());
+                            tvStatus.setText("Load failed: " + e.getMessage());
                             btnLoad.setEnabled(true);
                         }
                     });
@@ -449,9 +449,9 @@ public class MainActivity extends Activity {
                         btnDownload.setEnabled(true);
                         if (h != 0L) {
                             tvStatus.setText(String.format(Locale.US,
-                                "準備完了 (%.1f ms, 53言語対応, 4 threads)", dtMs));
+                                "Ready (%.1f ms, 53 languages, 4 threads)", dtMs));
                         } else {
-                            tvStatus.setText("モデル読み込み失敗 (.p3q 形式を確認)");
+                            tvStatus.setText("Failed to load model (check .p3q format)");
                         }
                     }
                 });

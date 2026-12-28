@@ -20,7 +20,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:text="未ロード (自動DL または .p3q選択)"
+        android:text="Model not loaded (download or select .p3q)"
         android:textColor="#9A9AA4"
         android:textSize="12sp" />
 
@@ -44,7 +44,7 @@
             android:id="@+id/btnDownload"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="自動DL"
+            android:text="Download"
             android:backgroundTint="#2E5A88"
             android:textColor="#FFFFFF" />
 
@@ -107,7 +107,7 @@
         android:layout_marginTop="10dp"
         android:background="#16161B"
         android:gravity="top|start"
-        android:hint="翻訳したいテキストを入力 (53言語対応)..."
+        android:hint="Enter text to translate (53 languages)..."
         android:padding="12dp"
         android:textColor="#FFFFFF"
         android:textColorHint="#666670"

@@ -27,7 +27,7 @@ struct ContentView: View {
     @State private var newTgtTerm: String = ""
 
     private let langs = [
-        ("auto", "自動判定"), ("en", "English"), ("ja", "日本語"),
+        ("auto", "Auto detect"), ("en", "English"), ("ja", "日本語"),
         ("zh", "中文"), ("ko", "한국어"), ("fr", "Français"), ("de", "Deutsch")
     ]
 
@@ -35,25 +35,25 @@ struct ContentView: View {
         NavigationStack {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Button(engine.isLoaded ? "再読込" : "モデルDL&変換") {
+                    Button(engine.isLoaded ? "Reload" : "Get Model") {
                         if engine.isLoaded { engine.loadModel() }
                         else { engine.downloadAndConvertModel() }
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(engine.isBusy || engine.isTranslating)
 
-                    Button("PDF翻訳") { showPdfModeDialog = true }
+                    Button("PDF") { showPdfModeDialog = true }
                         .buttonStyle(.bordered)
                         .disabled(!engine.isLoaded || engine.isBusy || engine.isTranslating)
 
-                    Button("辞書(\(engine.glossary.count))") { showGlossary = true }
+                    Button("Glossary (\(engine.glossary.count))") { showGlossary = true }
                         .buttonStyle(.bordered)
 
                     Spacer()
                 }
 
                 HStack(spacing: 8) {
-                    Picker("元言語", selection: $srcLang) {
+                    Picker("Source", selection: $srcLang) {
                         ForEach(langs, id: \.0) { Text($0.1).tag($0.0) }
                     }
                     .pickerStyle(.menu)
@@ -61,16 +61,16 @@ struct ContentView: View {
                     Image(systemName: "arrow.right")
                         .foregroundStyle(.secondary)
 
-                    Picker("翻訳先", selection: $tgtLang) {
+                    Picker("Target", selection: $tgtLang) {
                         ForEach(langs.filter { $0.0 != "auto" }, id: \.0) { Text($0.1).tag($0.0) }
                     }
                     .pickerStyle(.menu)
 
                     if tgtLang == "ja" {
-                        Picker("文体", selection: $formStyle) {
-                            Text("標準").tag("")
-                            Text("丁寧").tag("polite")
-                            Text("常体").tag("plain")
+                        Picker("Style", selection: $formStyle) {
+                            Text("Default").tag("")
+                            Text("Polite").tag("polite")
+                            Text("Plain").tag("plain")
                         }
                         .pickerStyle(.menu)
                     }
@@ -92,7 +92,7 @@ struct ContentView: View {
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
 
                 HStack {
-                    Button(engine.isTranslating ? "STOP (中断)" : "TRANSLATE") {
+                    Button(engine.isTranslating ? "STOP" : "TRANSLATE") {
                         if engine.isTranslating {
                             engine.stop()
                         } else {
@@ -104,14 +104,14 @@ struct ContentView: View {
                     .tint(engine.isTranslating ? .red : .accentColor)
                     .disabled(!engine.isLoaded && !engine.isTranslating)
 
-                    Button("コピー") {
+                    Button("Copy") {
                         UIPasteboard.general.string = engine.outputText
                     }
                     .buttonStyle(.bordered)
                     .disabled(engine.outputText.isEmpty)
 
                     if engine.generatedPdfData != nil {
-                        Button("PDF保存") {
+                        Button("Save PDF") {
                             engine.showPdfExporter = true
                         }
                         .buttonStyle(.bordered)
@@ -122,7 +122,7 @@ struct ContentView: View {
 
                 // Output area: always freely scrollable even during streaming
                 ScrollView {
-                    Text(engine.outputText.isEmpty ? "翻訳結果がここに表示されます" : engine.outputText)
+                    Text(engine.outputText.isEmpty ? "Translation will appear here" : engine.outputText)
                         .foregroundStyle(engine.outputText.isEmpty ? .secondary : .primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
@@ -142,16 +142,16 @@ struct ContentView: View {
             .padding()
             .navigationTitle("MicroPlamo")
             .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog("PDF翻訳モードを選択", isPresented: $showPdfModeDialog, titleVisibility: .visible) {
-                Button("テキスト表示モード（画面表示）") {
+            .confirmationDialog("Choose PDF translation mode", isPresented: $showPdfModeDialog, titleVisibility: .visible) {
+                Button("Text only (on screen)") {
                     pdfExportMode = false
                     showPdfPicker = true
                 }
-                Button("レイアウト保持・日本語PDF出力（図表そのまま）") {
+                Button("Preserve layout, figures and tables") {
                     pdfExportMode = true
                     showPdfPicker = true
                 }
-                Button("キャンセル", role: .cancel) {}
+                Button("Cancel", role: .cancel) {}
             }
             .fileImporter(
                 isPresented: $showPdfPicker,
@@ -170,16 +170,16 @@ struct ContentView: View {
                 defaultFilename: "MicroPlamo_translated.pdf"
             ) { result in
                 if case .success = result {
-                    engine.statusText = "翻訳済みPDFを保存しました"
+                    engine.statusText = "Translated PDF saved"
                 }
             }
             .sheet(isPresented: $showGlossary) {
                 NavigationStack {
                     VStack(spacing: 10) {
                         HStack {
-                            TextField("原文語句", text: $newSrcTerm).textFieldStyle(.roundedBorder)
-                            TextField("訳語", text: $newTgtTerm).textFieldStyle(.roundedBorder)
-                            Button("追加") {
+                            TextField("Source term", text: $newSrcTerm).textFieldStyle(.roundedBorder)
+                            TextField("Translation", text: $newTgtTerm).textFieldStyle(.roundedBorder)
+                            Button("Add") {
                                 guard !newSrcTerm.isEmpty else { return }
                                 engine.glossary.append(GlossaryEntry(source: newSrcTerm, target: newTgtTerm))
                                 engine.saveGlossary()
@@ -204,10 +204,10 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .navigationTitle("カスタム用語集")
+                    .navigationTitle("Custom glossary")
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("閉じる") { showGlossary = false }
+                            Button("Close") { showGlossary = false }
                         }
                     }
                 }

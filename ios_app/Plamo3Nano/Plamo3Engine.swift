@@ -28,7 +28,7 @@ private let cProgressCallback: Plamo3ProgressCb = { pct, msgPtr, ud in
 @MainActor
 final class Plamo3Engine: ObservableObject {
     @Published var outputText: String = ""
-    @Published var statusText: String = "モデル未読み込み"
+    @Published var statusText: String = "Model not loaded"
     @Published var statsText: String = ""
     @Published var deviceProfile: String = ""
     @Published var isLoaded: Bool = false
@@ -51,10 +51,8 @@ final class Plamo3Engine: ObservableObject {
     }
 
     init() {
-        plamo3_set_target_device(PLAMO3_TARGET_IPHONE)
-        if let prof = plamo3_get_device_profile() {
-            deviceProfile = String(cString: prof)
-        }
+        // v1.4 uses the portable engine with four inference threads.
+        deviceProfile = "iPhone / 4 threads"
         if FileManager.default.fileExists(atPath: modelFileURL.path) {
             loadModel()
         }
@@ -71,15 +69,14 @@ final class Plamo3Engine: ObservableObject {
     func loadModel() {
         let path = modelFileURL.path
         guard FileManager.default.fileExists(atPath: path) else {
-            statusText = "モデル未配置（DL & 変換を押してください）"
+            statusText = "Model not found. Tap Get Model."
             return
         }
         isBusy = true
-        statusText = "モデル読み込み中..."
+        statusText = "Loading model..."
         worker.async { [weak self] in
-            // n_threads = 0 -> auto-select recommended Apple Silicon P-core threads
-            let handle = plamo3_open(path, 2048, 0)
-            let prof = plamo3_get_device_profile().map { String(cString: $0) } ?? ""
+            let handle = plamo3_open(path, 2048, 4)
+            let prof = "iPhone / 4 threads"
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 if let old = self.ctx { plamo3_close(old) }
@@ -87,7 +84,7 @@ final class Plamo3Engine: ObservableObject {
                 self.isLoaded = (handle != nil)
                 self.isBusy = false
                 self.deviceProfile = prof
-                self.statusText = self.isLoaded ? "準備完了 (\(prof))" : "モデル読み込み失敗"
+                self.statusText = self.isLoaded ? "Ready (\(prof))" : "Failed to load model"
             }
         }
     }
@@ -96,7 +93,7 @@ final class Plamo3Engine: ObservableObject {
         guard !isBusy else { return }
         isBusy = true
         progress = 0.0
-        statusText = "HuggingFace からモデルをダウンロード中..."
+        statusText = "Downloading model from Hugging Face..."
 
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let sfURL  = docs.appendingPathComponent("model.safetensors")
@@ -107,16 +104,16 @@ final class Plamo3Engine: ObservableObject {
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try await Self.download(from: Self.hfBase + "config.json", to: cfgURL)
-                await MainActor.run { self?.progress = 0.05; self?.statusText = "tokenizer.jsonl ダウンロード中..." }
+                await MainActor.run { self?.progress = 0.05; self?.statusText = "Downloading tokenizer.jsonl..." }
                 try await Self.download(from: Self.hfBase + "tokenizer.jsonl", to: tokURL)
-                await MainActor.run { self?.progress = 0.15; self?.statusText = "model.safetensors ダウンロード中 (約1.6GB)..." }
+                await MainActor.run { self?.progress = 0.15; self?.statusText = "Downloading model.safetensors (approx. 1.6 GB)..." }
                 try await Self.download(from: Self.hfBase + "model.safetensors", to: sfURL)
-                await MainActor.run { self?.progress = 0.65; self?.statusText = "オンデバイス Q4_0_R4 量子化変換中..." }
+                await MainActor.run { self?.progress = 0.65; self?.statusText = "Converting to Q4_0_R4 on device..." }
 
                 let pbox = ProgressCallbackBox { pct, msg in
                     Task { @MainActor [weak self] in
                         self?.progress = 0.65 + 0.35 * (Double(pct) / 100.0)
-                        self?.statusText = "変換中 \(pct)%: \(msg)"
+                        self?.statusText = "Converting \(pct)%: \(msg)"
                     }
                 }
                 let rc = plamo3_convert_safetensors(
@@ -133,13 +130,13 @@ final class Plamo3Engine: ObservableObject {
                         self?.progress = 1.0
                         self?.loadModel()
                     } else {
-                        self?.statusText = "変換失敗 (code=\(rc))"
+                        self?.statusText = "Conversion failed (code=\(rc))"
                     }
                 }
             } catch {
                 await MainActor.run { [weak self] in
                     self?.isBusy = false
-                    self?.statusText = "ダウンロード失敗: \(error.localizedDescription)"
+                    self?.statusText = "Download failed: \(error.localizedDescription)"
                 }
             }
         }
@@ -165,7 +162,7 @@ final class Plamo3Engine: ObservableObject {
         abortFlag = false
         isTranslating = true
         outputText = ""
-        statsText = "推論中..."
+        statsText = "Translating..."
 
         let masked = Plamo3Glossary.mask(text, entries: glossary)
         worker.async { [weak self] in
@@ -203,6 +200,8 @@ final class Plamo3Engine: ObservableObject {
         }
     }
 
+    // v1.4 has a single-input API. Translate each chunk sequentially on
+    // the existing inference queue so the same context is never used concurrently.
     private static func translateBatchRaw(
         handle: OpaquePointer,
         inputs: [String],
@@ -210,38 +209,34 @@ final class Plamo3Engine: ObservableObject {
         tgtLang: String,
         form: String,
         dict: [GlossaryEntry]
-    ) -> (outputs: [String], stats: Plamo3Stats) {
-        let bsz = inputs.count
-        let maskedArr = inputs.map { Plamo3Glossary.mask($0, entries: dict) }
-        let cInputs = maskedArr.map { strdup($0.text) }
-        defer { for p in cInputs { free(p) } }
-
-        let cap = 65536
-        let allocBufs = (0..<bsz).map { _ in UnsafeMutablePointer<CChar>.allocate(capacity: cap) }
-        defer { for b in allocBufs { b.deallocate() } }
-        for b in allocBufs { b.initialize(repeating: 0, count: 1) }
-        var rawBufs: [UnsafeMutablePointer<CChar>?] = allocBufs.map { Optional($0) }
-        var caps = Array(repeating: cap, count: bsz)
-
-        var st = Plamo3Stats()
-        let constInputs: [UnsafePointer<CChar>?] = cInputs.map { UnsafePointer($0) }
-        constInputs.withUnsafeBufferPointer { inBuf in
-            rawBufs.withUnsafeMutableBufferPointer { outBuf in
-                caps.withUnsafeBufferPointer { capBuf in
-                    _ = plamo3_translate_batch(
-                        handle, inBuf.baseAddress, Int32(bsz),
-                        srcLang, tgtLang, form, 0,
-                        outBuf.baseAddress, capBuf.baseAddress, &st
-                    )
-                }
+    ) throws -> (outputs: [String], stats: Plamo3Stats) {
+        var outputs: [String] = []
+        var total = Plamo3Stats()
+        for input in inputs {
+            let masked = Plamo3Glossary.mask(input, entries: dict)
+            var buffer = [CChar](repeating: 0, count: 65536)
+            var st = Plamo3Stats()
+            let rc = buffer.withUnsafeMutableBufferPointer { out in
+                plamo3_translate(
+                    handle, masked.text, srcLang, tgtLang, form, 0,
+                    nil, nil, out.baseAddress, out.count, &st
+                )
             }
+            guard rc >= 0 else {
+                throw NSError(domain: "Plamo3Translate", code: Int(rc),
+                              userInfo: [NSLocalizedDescriptionKey: "Translation failed (code=\(rc))"])
+            }
+            let raw = buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+            outputs.append(Plamo3Glossary.unmask(raw, masked: masked))
+            total.prompt_tokens += st.prompt_tokens
+            total.gen_tokens += st.gen_tokens
+            total.prefill_ms += st.prefill_ms
+            total.decode_ms += st.decode_ms
+            total.model_bytes = st.model_bytes
+            total.kv_cache_bytes = st.kv_cache_bytes
         }
-
-        let outs = (0..<bsz).map { b -> String in
-            let rawOut = String(cString: allocBufs[b])
-            return Plamo3Glossary.unmask(rawOut, masked: maskedArr[b])
-        }
-        return (outs, st)
+        total.tok_per_sec = total.decode_ms > 0 ? Double(total.gen_tokens) * 1000.0 / total.decode_ms : 0
+        return (outputs, total)
     }
 
     func translatePdf(url: URL, srcLang: String, tgtLang: String, form: String, exportPdf: Bool = false) {
@@ -252,7 +247,7 @@ final class Plamo3Engine: ObservableObject {
         generatedPdfData = nil
         showPdfExporter = false
         progress = 0.0
-        statusText = "PDF 解析中..."
+        statusText = "Reading PDF..."
         let dict = glossary
 
         worker.async { [weak self] in
@@ -287,11 +282,11 @@ final class Plamo3Engine: ObservableObject {
                             let curPage = blockMeta[idx].pageIdx + 1
                             Task { @MainActor [weak self] in
                                 self?.progress = Double(curIdx) / Double(totalBlocks)
-                                self?.statusText = "レイアウト保持PDF翻訳中(\(bsz)並列): Page \(curPage)/\(totalPages) (ブロック \(curIdx + 1)-\(curIdx + bsz)/\(totalBlocks))"
+                                self?.statusText = "Translating layout-preserving PDF (\(bsz) chunks per group): Page \(curPage)/\(totalPages) (blocks \(curIdx + 1)-\(curIdx + bsz)/\(totalBlocks))"
                             }
 
                             let batchIn = (0..<bsz).map { blockMeta[idx + $0].text }
-                            let (outs, st) = Self.translateBatchRaw(
+                            let (outs, st) = try Self.translateBatchRaw(
                                 handle: handle, inputs: batchIn,
                                 srcLang: srcLang, tgtLang: tgtLang, form: form, dict: dict
                             )
@@ -317,7 +312,7 @@ final class Plamo3Engine: ObservableObject {
                             }
 
                             let statStr = String(
-                                format: "layout-batch=%d | prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s)",
+                                format: "layout-sequential=%d | prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s)",
                                 bsz, st.prompt_tokens, st.prefill_ms, st.gen_tokens, st.decode_ms, st.tok_per_sec
                             )
                             let dispCopy = disp
@@ -343,11 +338,11 @@ final class Plamo3Engine: ObservableObject {
                             }
                         }
 
-                        let modeLabel = usedLayout ? "レイアウト保持PDF完了" : "PDF翻訳完了"
+                        let modeLabel = usedLayout ? "Layout-preserving PDF complete" : "PDF translation complete"
                         Task { @MainActor [weak self] in
                             self?.progress = 1.0
                             self?.generatedPdfData = pdfOutData
-                            self?.statusText = String(format: "%@: %d ページ / %d ブロック (%.1fs)", modeLabel, totalPages, totalBlocks, sec)
+                            self?.statusText = String(format: "%@: %d pages / %d blocks (%.1fs)", modeLabel, totalPages, totalBlocks, sec)
                             self?.isTranslating = false
                             if pdfOutData != nil {
                                 self?.showPdfExporter = true
@@ -367,7 +362,7 @@ final class Plamo3Engine: ObservableObject {
                 }
                 guard !meta.isEmpty else {
                     Task { @MainActor [weak self] in
-                        self?.statusText = "テキスト抽出不可（スキャンPDFの可能性）"
+                        self?.statusText = "No extractable text (possibly a scanned PDF)"
                         self?.isTranslating = false
                     }
                     return
@@ -386,11 +381,11 @@ final class Plamo3Engine: ObservableObject {
                     let curPage = meta[idx].page
                     Task { @MainActor [weak self] in
                         self?.progress = Double(curIdx) / Double(total)
-                        self?.statusText = "PDF並列翻訳中(\(bsz)並列): Page \(curPage)/\(pdf.pages.count) (\(curIdx + 1)-\(curIdx + bsz)/\(total))"
+                        self?.statusText = "Translating PDF (\(bsz) chunks per group): Page \(curPage)/\(pdf.pages.count) (\(curIdx + 1)-\(curIdx + bsz)/\(total))"
                     }
 
                     let batchIn = (0..<bsz).map { meta[idx + $0].text }
-                    let (outs, st) = Self.translateBatchRaw(
+                    let (outs, st) = try Self.translateBatchRaw(
                         handle: handle, inputs: batchIn,
                         srcLang: srcLang, tgtLang: tgtLang, form: form, dict: dict
                     )
@@ -412,7 +407,7 @@ final class Plamo3Engine: ObservableObject {
                         block += unmasked
                     }
                     let statStr = String(
-                        format: "batch=%d | prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s)",
+                        format: "sequential=%d | prompt=%d tok (%.0fms) | gen=%d tok (%.0fms, %.1f tok/s)",
                         bsz, st.prompt_tokens, st.prefill_ms, st.gen_tokens, st.decode_ms, st.tok_per_sec
                     )
                     let blockCopy = block
@@ -429,7 +424,7 @@ final class Plamo3Engine: ObservableObject {
                 Task { @MainActor [weak self] in
                     self?.progress = 1.0
                     self?.generatedPdfData = pdfOutData
-                    self?.statusText = String(format: "PDF翻訳完了: %d ページ / %d チャンク (%.1fs)", pdf.pages.count, total, sec)
+                    self?.statusText = String(format: "PDF translation complete: %d pages / %d chunks (%.1fs)", pdf.pages.count, total, sec)
                     self?.isTranslating = false
                     if exportPdf && pdfOutData != nil {
                         self?.showPdfExporter = true
@@ -437,7 +432,7 @@ final class Plamo3Engine: ObservableObject {
                 }
             } catch {
                 Task { @MainActor [weak self] in
-                    self?.statusText = "PDFエラー: \(error.localizedDescription)"
+                    self?.statusText = "PDF error: \(error.localizedDescription)"
                     self?.isTranslating = false
                 }
             }

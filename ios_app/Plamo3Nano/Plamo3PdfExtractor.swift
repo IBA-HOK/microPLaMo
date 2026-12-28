@@ -32,7 +32,7 @@ enum Plamo3PdfExtractor {
 
         guard let doc = PDFDocument(url: url) else {
             throw NSError(domain: "Plamo3Pdf", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "PDFを開けませんでした"])
+                          userInfo: [NSLocalizedDescriptionKey: "Could not open PDF"])
         }
         var pages: [String] = []
         for i in 0..<doc.pageCount {
@@ -56,7 +56,7 @@ enum Plamo3PdfExtractor {
 
         guard let doc = PDFDocument(url: url) else {
             throw NSError(domain: "Plamo3Pdf", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "PDFを開けませんでした"])
+                          userInfo: [NSLocalizedDescriptionKey: "Could not open PDF"])
         }
 
         var pageLayouts: [PdfPageLayout] = []
@@ -313,7 +313,7 @@ enum Plamo3PdfExtractor {
             let totalOrig = max(1, pages.count)
             for (origIdx, rawPage) in pages.enumerated() {
                 let text = rawPage.trimmingCharacters(in: .whitespacesAndNewlines)
-                let attrStr = NSAttributedString(string: text.isEmpty ? "(空ページ)" : text, attributes: bodyAttrs)
+                let attrStr = NSAttributedString(string: text.isEmpty ? "(Empty page)" : text, attributes: bodyAttrs)
                 let framesetter = CTFramesetterCreateWithAttributedString(attrStr)
 
                 var startIdx = 0
